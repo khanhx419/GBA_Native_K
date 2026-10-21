@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var cheatRepository: CheatRepository
     private lateinit var settingsManager: SettingsManager
     private var currentGameTitle: String? = null
-    private var physicalKeyMask = 0
+    private val physicalKeyMask = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,11 +132,12 @@ class MainActivity : ComponentActivity() {
                         if (uri != null) {
                             val info = romManager.importRomFromUri(uri)
                             if (info != null) {
-                                loadGame(info)
-                                currentTitle = info.title
-                                isRomLoaded = true
-                                recentRoms.clear()
-                                recentRoms.addAll(romManager.getRecentRoms())
+                                if (loadGame(info)) {
+                                    currentTitle = info.title
+                                    isRomLoaded = true
+                                    recentRoms.clear()
+                                    recentRoms.addAll(romManager.getRecentRoms())
+                                }
                             } else {
                                 Toast.makeText(this@MainActivity, "Failed to load ROM file", Toast.LENGTH_SHORT).show()
                             }
@@ -226,6 +227,8 @@ class MainActivity : ComponentActivity() {
                     if (isRomLoaded) {
                         GameScreen(
                             gameTitle = currentTitle,
+                            gameId = currentGameTitle ?: currentTitle,
+                            physicalKeyMask = physicalKeyMask,
                             saveRepository = saveRepository,
                             cheatRepository = cheatRepository,
                             settingsManager = settingsManager,
@@ -237,7 +240,6 @@ class MainActivity : ComponentActivity() {
                             onResetGame = {
                                 val t = currentGameTitle ?: currentTitle
                                 if (t.isNotBlank()) {
-                                    saveRepository.loadBattery(t)
                                     cheatRepository.applyActiveCheats(t)
                                 }
                             },
@@ -265,9 +267,10 @@ class MainActivity : ComponentActivity() {
                                 openRomLauncher.launch(arrayOf("*/*"))
                             },
                             onSelectRecentRom = { info ->
-                                loadGame(info)
-                                currentTitle = info.title
-                                isRomLoaded = true
+                                if (loadGame(info)) {
+                                    currentTitle = info.title
+                                    isRomLoaded = true
+                                }
                             }
                         )
                     }
@@ -276,23 +279,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadGame(info: RomInfo) {
+    private fun loadGame(info: RomInfo): Boolean {
         val file = File(info.filePath)
         if (!file.exists()) {
             Toast.makeText(this, "ROM file not found: ${file.name}", Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
 
         val success = GbaBridge.nativeLoadRomFile(file.absolutePath)
         if (success) {
-            currentGameTitle = info.title
-            romManager.recordRomPlayed(info)
-            saveRepository.loadBattery(info.title)
-            cheatRepository.applyActiveCheats(info.title)
+            val id = info.storageKey
+            // Preserve legacy files; migrate only when the old title maps to a single known ROM.
+            if (romManager.getRecentRoms().filter { it.title == info.title }.all { it.storageKey == id }) {
+                saveRepository.migrateLegacySaves(info.title, id)
+                cheatRepository.migrateLegacyCheats(info.title, id)
+            }
+            currentGameTitle = id
+            physicalKeyMask.set(0)
+            romManager.recordRomPlayed(info.copy(romId = id))
+            saveRepository.loadBattery(id)
+            cheatRepository.applyActiveCheats(id)
             Toast.makeText(this, "Loaded: ${info.title}", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "Error loading ROM with mGBA core", Toast.LENGTH_SHORT).show()
         }
+        return success
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -326,6 +337,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        physicalKeyMask.set(0)
         if (GbaBridge.isLibraryLoaded) {
             currentGameTitle?.let { title ->
                 saveRepository.saveBattery(title)
@@ -337,7 +349,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (GbaBridge.isLibraryLoaded) {
-            GbaBridge.nativeSetAudioMute(false)
+            if (::settingsManager.isInitialized) {
+                val settings = settingsManager.loadSettings()
+                GbaBridge.nativeSetAudioMute(settings.isMuted)
+                GbaBridge.nativeSetAudioVolume(settings.volume)
+            }
         }
         hideSystemUI()
     }
@@ -356,8 +372,7 @@ class MainActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val mask = mapKeycodeToGba(keyCode)
         if (mask != 0) {
-            physicalKeyMask = physicalKeyMask or mask
-            GbaBridge.nativeStepFrame(physicalKeyMask)
+            physicalKeyMask.updateAndGet { it or mask }
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -366,8 +381,7 @@ class MainActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         val mask = mapKeycodeToGba(keyCode)
         if (mask != 0) {
-            physicalKeyMask = physicalKeyMask and mask.inv()
-            GbaBridge.nativeStepFrame(physicalKeyMask)
+            physicalKeyMask.updateAndGet { it and mask.inv() }
             return true
         }
         return super.onKeyUp(keyCode, event)

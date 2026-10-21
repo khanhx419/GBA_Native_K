@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import android.util.AtomicFile
 import com.gba.nativeemu.core.GbaBridge
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +29,7 @@ class SaveRepository(private val context: Context) {
     }
 
     fun getStateFile(gameName: String, slot: Int): File {
+        require(slot in 1..5)
         val sanitized = sanitizeFileName(gameName)
         return File(statesDir, "${sanitized}_slot_${slot}.ss")
     }
@@ -65,6 +67,16 @@ class SaveRepository(private val context: Context) {
         return success
     }
 
+    private fun recoveryFile(gameName: String) = File(statesDir, "${sanitizeFileName(gameName)}_before_cheat.ss")
+
+    fun saveCheatCheckpoint(gameName: String): Boolean =
+        GbaBridge.nativeSaveState(0, recoveryFile(gameName).absolutePath)
+
+    fun hasCheatCheckpoint(gameName: String): Boolean = recoveryFile(gameName).exists()
+
+    fun restoreCheatCheckpoint(gameName: String): Boolean =
+        GbaBridge.nativeLoadState(0, recoveryFile(gameName).absolutePath)
+
     fun stateExists(gameName: String, slot: Int): Boolean {
         val file = getStateFile(gameName, slot)
         return file.exists() && file.length() > 0
@@ -91,7 +103,9 @@ class SaveRepository(private val context: Context) {
 
             val root = JSONObject()
             root.put("app", "GBA_Native_K")
-            root.put("version", "1.5")
+            root.put("version", "2.0")
+            root.put("schemaVersion", 2)
+            root.put("romId", gameName)
             root.put("gameTitle", gameName)
             root.put("romTitle", gameName) // For compatibility with companion web app
             root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
@@ -191,7 +205,8 @@ class SaveRepository(private val context: Context) {
     fun importAllDataFromJsonUri(gameName: String, sourceUri: Uri): JsonImportResult {
         return try {
             val rawJson = context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val bytes = input.readBytesLimited(16 * 1024 * 1024)
+                bytes.toString(Charsets.UTF_8)
             } ?: return JsonImportResult(false, null, null, null, false, 0, null, "Không mở được tệp")
 
             // Remove UTF-8 BOM if present and trim whitespace
@@ -201,6 +216,10 @@ class SaveRepository(private val context: Context) {
             }
 
             val root = JSONObject(jsonString)
+            val romId = root.optString("romId", "")
+            require(romId.isEmpty() || romId == gameName) { "Backup thuộc ROM khác phiên bản." }
+            require(listOf("batterySaveBase64", "saveStates", "states", "settings", "cheats", "layoutPortrait", "layoutLandscape").any { root.has(it) && !root.isNull(it) }) { "JSON không chứa dữ liệu backup." }
+            val pendingFiles = linkedMapOf<File, ByteArray>()
 
             var importedSettings: EmulatorSettings? = null
             if (root.has("settings") && !root.isNull("settings")) {
@@ -215,7 +234,7 @@ class SaveRepository(private val context: Context) {
                         orientationMode = sObj.optInt("orientationMode", EmulatorSettings.ORIENTATION_AUTO),
                         hideGamepad = sObj.optBoolean("hideGamepad", false),
                         movementMode = sObj.optInt("movementMode", EmulatorSettings.MOVEMENT_DPAD)
-                    )
+                    ).validated()
                 }
             }
 
@@ -227,7 +246,7 @@ class SaveRepository(private val context: Context) {
                         offsetX = eObj.optDouble("offsetX", 0.0).toFloat(),
                         offsetY = eObj.optDouble("offsetY", 0.0).toFloat(),
                         scale = eObj.optDouble("scale", 1.0).toFloat()
-                    )
+                    ).validated()
                 }
                 return CustomLayoutState(
                     dpad = jsonToElement(obj.optJSONObject("dpad")),
@@ -247,43 +266,27 @@ class SaveRepository(private val context: Context) {
             var batteryRestored = false
             val b64 = root.optString("batterySaveBase64", "").trim()
             if (b64.isNotEmpty() && b64 != "null") {
-                try {
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                    if (bytes.isNotEmpty()) {
-                        val bFile = getBatterySaveFile(gameName)
-                        bFile.writeBytes(bytes)
-                        loadBattery(gameName)
-                        batteryRestored = true
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Lỗi giải mã batterySaveBase64", e)
-                }
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                require(BackupRules.validBatterySize(bytes.size)) { "Kích thước battery save không hợp lệ." }
+                pendingFiles[getBatterySaveFile(gameName)] = bytes
             }
-
-            var statesRestoredCount = 0
-            // Check both saveStates and states (companion app schema)
             val statesArr = root.optJSONArray("saveStates") ?: root.optJSONArray("states")
             if (statesArr != null) {
+                require(statesArr.length() <= 5) { "Backup chỉ hỗ trợ 5 slot." }
+                val slots = mutableSetOf<Int>()
                 for (i in 0 until statesArr.length()) {
-                    val sObj = statesArr.optJSONObject(i) ?: continue
-                    val slot = sObj.optInt("slot", -1)
-                    val dataB64 = sObj.optString("dataBase64", "").ifEmpty {
-                        sObj.optString("stateBase64", "")
-                    }.trim()
-                    if (slot in 1..5 && dataB64.isNotEmpty() && dataB64 != "null") {
-                        try {
-                            val sBytes = Base64.decode(dataB64, Base64.DEFAULT)
-                            if (sBytes.isNotEmpty()) {
-                                val sf = getStateFile(gameName, slot)
-                                sf.writeBytes(sBytes)
-                                statesRestoredCount++
-                            }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Lỗi giải mã save state slot $slot", e)
-                        }
+                    val obj = statesArr.getJSONObject(i)
+                    val slot = obj.getInt("slot")
+                    require(slot in 1..5 && slots.add(slot)) { "Slot trùng hoặc không hợp lệ." }
+                    val data = obj.optString("dataBase64", "").ifEmpty { obj.optString("stateBase64", "") }
+                    val bytes = Base64.decode(data, Base64.DEFAULT)
+                    require(bytes.size <= 2 * 1024 * 1024 && GbaBridge.nativeValidateState(bytes)) {
+                        "Slot $slot sai định dạng hoặc không thuộc ROM đang mở. State của bản web không tương thích mGBA."
                     }
+                    pendingFiles[getStateFile(gameName, slot)] = bytes
                 }
             }
+            val statesRestoredCount = pendingFiles.keys.count { it.parentFile == statesDir }
 
             // Universal cheats parsing (handles JSONArray, JSON string, or raw text)
             var importedCheats: JSONArray? = null
@@ -306,7 +309,7 @@ class SaveRepository(private val context: Context) {
                                     put("id", java.util.UUID.randomUUID().toString())
                                     put("name", "Cheat #${idx + 1}")
                                     put("code", cleanLine)
-                                    put("enabled", true)
+                                    put("enabled", false)
                                     put("type", GbaBridge.CHEAT_AUTODETECT)
                                 }
                                 arr.put(cObj)
@@ -315,6 +318,22 @@ class SaveRepository(private val context: Context) {
                         if (arr.length() > 0) importedCheats = arr
                     }
                 }
+            }
+
+            // Validate all input before touching existing saves. Roll disk files back on failure.
+            val originals = pendingFiles.keys.associateWith { if (it.exists()) it.readBytes() else null }
+            try {
+                pendingFiles.forEach { (file, bytes) ->
+                    originals[file]?.let { atomicWrite(File(file.path + ".previous"), it) }
+                    atomicWrite(file, bytes)
+                }
+                if (pendingFiles.containsKey(getBatterySaveFile(gameName))) {
+                    check(loadBattery(gameName)) { "Core không khôi phục được battery save." }
+                    batteryRestored = true
+                }
+            } catch (e: Exception) {
+                originals.forEach { (file, bytes) -> if (bytes == null) file.delete() else atomicWrite(file, bytes) }
+                throw e
             }
 
             JsonImportResult(
@@ -335,13 +354,13 @@ class SaveRepository(private val context: Context) {
 
     fun exportBatterySaveToUri(gameName: String, destUri: Uri): Boolean {
         val source = getBatterySaveFile(gameName)
-        if (!source.exists()) return false
+        if (!saveBattery(gameName) || !source.exists()) return false
         return try {
             context.contentResolver.openOutputStream(destUri)?.use { out ->
                 FileInputStream(source).use { input ->
                     input.copyTo(out)
                 }
-            }
+            } ?: return false
             true
         } catch (e: Exception) {
             Log.e(TAG, "Export failed", e)
@@ -352,16 +371,52 @@ class SaveRepository(private val context: Context) {
     fun importBatterySaveFromUri(gameName: String, sourceUri: Uri): Boolean {
         val dest = getBatterySaveFile(gameName)
         return try {
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(dest).use { out ->
-                    input.copyTo(out)
-                }
+            val bytes = context.contentResolver.openInputStream(sourceUri)?.use {
+                it.readBytesLimited(131072)
+            } ?: return false
+            require(BackupRules.validBatterySize(bytes.size)) { "Kích thước .sav không hợp lệ." }
+            val previous = if (dest.exists()) dest.readBytes() else null
+            previous?.let { atomicWrite(File(dest.path + ".previous"), it) }
+            atomicWrite(dest, bytes)
+            if (loadBattery(gameName)) true else {
+                if (previous == null) dest.delete() else atomicWrite(dest, previous)
+                false
             }
-            loadBattery(gameName)
         } catch (e: Exception) {
             Log.e(TAG, "Import failed", e)
             false
         }
+    }
+
+    fun migrateLegacySaves(title: String, id: String) {
+        val claims = context.getSharedPreferences("legacy_save_claims", Context.MODE_PRIVATE)
+        val key = sanitizeFileName(title)
+        if (claims.contains(key)) return
+        val pairs = listOf(getBatterySaveFile(title) to getBatterySaveFile(id)) +
+            (1..5).map { getStateFile(title, it) to getStateFile(id, it) }
+        pairs.forEach { (old, new) ->
+            if (old.exists() && !new.exists()) atomicWrite(new, old.readBytes())
+        }
+        check(claims.edit().putString(key, id).commit())
+    }
+
+    private fun atomicWrite(file: File, bytes: ByteArray) {
+        val atomic = AtomicFile(file)
+        val output = atomic.startWrite()
+        try { output.write(bytes); atomic.finishWrite(output) }
+        catch (e: Exception) { atomic.failWrite(output); throw e }
+    }
+
+    private fun java.io.InputStream.readBytesLimited(max: Int): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) break
+            require(output.size() + count <= max) { "Tệp quá lớn." }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
     }
 
     private fun sanitizeFileName(name: String): String {

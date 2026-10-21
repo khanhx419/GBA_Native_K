@@ -31,7 +31,7 @@ Dự án trình giả lập Game Boy Advance thuần Native cho Android được
    - Tự động nạp/lưu file pin cartridge `.sav` tương thích 100% với PC và My Boy!.
    - Quick Save & Quick Load 5 slot trạng thái (Save State).
    - Xuất / Nhập file `.sav` vào bộ nhớ máy dễ dàng.
-   - Cheat Engine hỗ trợ **GameShark**, **Action Replay v3**, **CodeBreaker**, **VBA**.
+   - Cheat: CodeBreaker / Raw RAM, GameShark và Action Replay v3 với kiểm tra địa chỉ sau giải mã; chỉ nhận ghi trực tiếp EWRAM.
 
 ---
 
@@ -55,3 +55,27 @@ Hoặc dùng dòng lệnh Gradle:
 ```bash
 gradlew.bat assembleRelease
 ```
+
+
+## Cheat và dò RAM
+
+- Mã phải đúng **ROM và phiên bản ROM**. EWRAM vẫn chứa dữ liệu nội bộ của game; không thể tự xác định một ô nhớ là item chỉ từ giá trị của nó.
+- Chặn BIOS, I/O, IWRAM, patch ROM, hook, ghi gián tiếp và lệnh ghi hàng loạt. Một số mã master/cheat phức tạp vì vậy sẽ bị từ chối.
+- Mã GameShark / Action Replay cần chọn đúng định dạng; không tự suy đoán mã mã hoá. Cheat nhập từ backup hoặc tạo từ scanner được lưu ở trạng thái **tắt**.
+- Scanner giữ toàn bộ ứng viên nhưng hiển thị tối đa 500 dòng. Thay đổi giá trị trong game rồi dùng **Lọc tiếp** để tìm địa chỉ; không ghi đồng loạt vào các ô trùng giá trị.
+- Trước khi bật cheat hoặc sửa RAM, ứng dụng tạo một state khôi phục. Trong menu lưu/tải, chọn **Khôi phục trước lần sửa / cheat gần nhất** để nạp lại state và tắt mọi cheat. Tắt một cheat riêng lẻ không hoàn tác dữ liệu đã ghi.
+- Save và cheat mới được tách theo SHA-256 của ROM. Dữ liệu cũ theo tên được sao chép một lần nếu các ROM gần đây không cho thấy tên trùng với ROM khác; file cũ vẫn được giữ, cheat cũ được tắt. Nếu có tên trùng, cần nhập đúng backup cho từng ROM.
+- Backup JSON mới có định danh ROM. State của bộ giả lập web không tương thích state mGBA; có thể chuyển tiến độ qua battery save `.sav`.
+
+## Kiểm thử
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+# Cần điện thoại hoặc emulator đã kết nối qua ADB:
+.\gradlew.bat :app:connectedDebugAndroidTest
+# Kiểm tra ring buffer âm thanh và ranh giới vùng nhớ bằng compiler C++ trên máy:
+g++ -std=c++20 -O2 -pthread app/src/test/cpp/safety_test.cpp -o app/build/safety_test.exe
+.\app\build\safety_test.exe
+```
+
+Kiểm thử Android dùng ROM homebrew được tạo trong test, không cần ROM thương mại hoặc BIOS riêng.

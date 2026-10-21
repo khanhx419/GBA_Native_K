@@ -44,6 +44,8 @@ import kotlin.math.roundToInt
 @Composable
 fun GameScreen(
     gameTitle: String,
+    gameId: String,
+    physicalKeyMask: AtomicInteger,
     saveRepository: SaveRepository,
     cheatRepository: CheatRepository,
     settingsManager: SettingsManager,
@@ -64,6 +66,7 @@ fun GameScreen(
     // Thread-safe / volatile holders for GLRenderer thread
     val fastForwardSpeedRef = remember { AtomicReference(settings.fastForwardSpeed) }
     val isFastForwardRef = remember { AtomicBoolean(false) }
+    val aspectRef = remember { AtomicInteger(settings.aspectMode) }
     val currentKeyMaskRef = remember { AtomicInteger(0) }
 
     // Keep fastForwardSpeedRef synced when settings change
@@ -88,10 +91,10 @@ fun GameScreen(
     var showSaveStateDialog by remember { mutableStateOf(false) }
     var showCheatDialog by remember { mutableStateOf(false) }
     var showMemoryScannerDialog by remember { mutableStateOf(false) }
-    val memoryScanner = remember { MemoryScanner() }
+    val memoryScanner = remember(gameId) { MemoryScanner { saveRepository.saveCheatCheckpoint(gameId) } }
 
     LaunchedEffect(gameTitle) {
-        cheatRepository.applyActiveCheats(gameTitle)
+        cheatRepository.applyActiveCheats(gameId)
     }
 
     // GLSurfaceView with 59.73 FPS Accumulator Pacer (Ice Cool / Anti-Overheating)
@@ -104,7 +107,7 @@ fun GameScreen(
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                     GbaBridge.nativeSurfaceCreated()
                     GbaBridge.nativeSetFilter(GbaBridge.FILTER_NEAREST)
-                    GbaBridge.nativeSetAspectRatio(settings.aspectMode)
+                    GbaBridge.nativeSetAspectRatio(aspectRef.get())
                 }
 
                 override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -139,7 +142,7 @@ fun GameScreen(
                     var steps = 0
                     // Scale steps to fast-forward multiplier (e.g. up to 48 steps for 16x)
                     val maxSteps = if (ff) (speed * 2.5f).toInt().coerceIn(8, 48) else 4
-                    val keyMask = currentKeyMaskRef.get()
+                    val keyMask = currentKeyMaskRef.get() or physicalKeyMask.get()
 
                     while (accumulatorNs >= GBA_FRAME_TIME_NS && steps < maxSteps) {
                         accumulatorNs -= GBA_FRAME_TIME_NS
@@ -183,11 +186,23 @@ fun GameScreen(
         }
     }
 
+    LaunchedEffect(settings) {
+        aspectRef.set(settings.aspectMode)
+        glView.queueEvent { GbaBridge.nativeSetAspectRatio(aspectRef.get()) }
+        GbaBridge.nativeSetAudioVolume(settings.volume)
+        GbaBridge.nativeSetAudioMute(settings.isMuted)
+        layoutState = settingsManager.loadLayout(isLandscape)
+    }
+
     // Lifecycle Observer: Stop OpenGL rendering when paused or backgrounded (Saves 100% battery)
     DisposableEffect(lifecycleOwner, glView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> glView.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    currentKeyMaskRef.set(0)
+                    physicalKeyMask.set(0)
+                    glView.onPause()
+                }
                 Lifecycle.Event.ON_RESUME -> glView.onResume()
                 else -> {}
             }
@@ -230,7 +245,6 @@ fun GameScreen(
                 }
                 val newSettings = settings.copy(aspectMode = newAspect)
                 onSettingsChanged(newSettings)
-                GbaBridge.nativeSetAspectRatio(newAspect)
                 val msg = if (newAspect == GbaBridge.ASPECT_STRETCH) {
                     "🖥️ Toàn màn hình (Thu hẹp 2 bên, tránh tai thỏ)"
                 } else {
@@ -301,7 +315,6 @@ fun GameScreen(
                 onSettingsChanged = { newSettings ->
                     fastForwardSpeedRef.set(newSettings.fastForwardSpeed)
                     onSettingsChanged(newSettings)
-                    GbaBridge.nativeSetAspectRatio(newSettings.aspectMode)
                     GbaBridge.nativeSetAudioVolume(newSettings.volume)
                     GbaBridge.nativeSetAudioMute(newSettings.isMuted)
                     GbaBridge.nativeSetFastForward(if (isFastForwardRef.get()) newSettings.fastForwardSpeed else 1.0f)
@@ -324,12 +337,12 @@ fun GameScreen(
                 },
                 onResetGame = {
                     GbaBridge.nativeReset()
-                    cheatRepository.applyActiveCheats(gameTitle)
+                    cheatRepository.applyActiveCheats(gameId)
                     onResetGame()
                     Toast.makeText(context, "🔄 Đã khởi động lại game", Toast.LENGTH_SHORT).show()
                 },
                 onCloseRom = {
-                    saveRepository.saveBattery(gameTitle)
+                    saveRepository.saveBattery(gameId)
                     GbaBridge.nativeUnloadRom()
                     onCloseRom()
                 },
@@ -339,20 +352,20 @@ fun GameScreen(
 
         if (showSaveStateDialog) {
             SaveStateDialog(
-                gameName = gameTitle,
+                gameName = gameId,
                 saveRepository = saveRepository,
                 onSaveState = { slot ->
-                    val ok = saveRepository.saveState(gameTitle, slot)
+                    val ok = saveRepository.saveState(gameId, slot)
                     Toast.makeText(context, if (ok) "💾 Đã lưu Slot $slot" else "❌ Lỗi lưu", Toast.LENGTH_SHORT).show()
                     ok
                 },
                 onLoadState = { slot ->
-                    val ok = saveRepository.loadState(gameTitle, slot)
+                    val ok = saveRepository.loadState(gameId, slot)
                     Toast.makeText(context, if (ok) "⚡ Đã tải Slot $slot" else "❌ Lỗi tải", Toast.LENGTH_SHORT).show()
                     ok
                 },
                 onDeleteState = { slot ->
-                    val ok = saveRepository.deleteState(gameTitle, slot)
+                    val ok = saveRepository.deleteState(gameId, slot)
                     Toast.makeText(context, if (ok) "🗑️ Đã xóa Slot $slot" else "❌ Lỗi xóa", Toast.LENGTH_SHORT).show()
                     ok
                 },
@@ -360,13 +373,18 @@ fun GameScreen(
                 onImportBattery = onImportBattery,
                 onExportJson = onExportJson,
                 onImportJson = onImportJson,
+                onRestoreCheatCheckpoint = {
+                    cheatRepository.disableAll(gameId)
+                    val ok = saveRepository.restoreCheatCheckpoint(gameId)
+                    Toast.makeText(context, if (ok) "Đã khôi phục trước lần sửa/cheat và tắt mọi cheat" else "Không khôi phục được", Toast.LENGTH_LONG).show()
+                },
                 onDismiss = { showSaveStateDialog = false }
             )
         }
 
         if (showCheatDialog) {
             CheatDialog(
-                gameTitle = gameTitle,
+                gameTitle = gameId,
                 cheatRepository = cheatRepository,
                 onDismiss = { showCheatDialog = false }
             )
@@ -374,7 +392,7 @@ fun GameScreen(
 
         if (showMemoryScannerDialog) {
             MemoryScannerDialog(
-                gameTitle = gameTitle,
+                gameTitle = gameId,
                 memoryScanner = memoryScanner,
                 cheatRepository = cheatRepository,
                 onDismiss = { showMemoryScannerDialog = false }

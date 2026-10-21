@@ -34,6 +34,7 @@ fun SaveStateDialog(
     onImportBattery: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
+    onRestoreCheatCheckpoint: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var message by remember { mutableStateOf<String?>(null) }
@@ -67,6 +68,11 @@ fun SaveStateDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (saveRepository.hasCheatCheckpoint(gameName)) {
+                    OutlinedButton(onClick = onRestoreCheatCheckpoint, modifier = Modifier.fillMaxWidth()) {
+                        Text("Khôi phục trước lần sửa / cheat gần nhất", fontSize = 12.sp)
+                    }
+                }
                 if (message != null) {
                     Text(
                         message!!,

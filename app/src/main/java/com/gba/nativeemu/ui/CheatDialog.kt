@@ -35,6 +35,8 @@ fun CheatDialog(
     var cheatCodeInput by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
+    var selectedType by remember { mutableStateOf(0) }
+
     val activeCount = cheats.count { it.enabled }
 
     AlertDialog(
@@ -156,9 +158,10 @@ fun CheatDialog(
                                     Switch(
                                         checked = cheat.enabled,
                                         onCheckedChange = { newState ->
-                                            cheatRepository.toggleCheat(gameTitle, cheat.id, newState)
+                                            runCatching { cheatRepository.toggleCheat(gameTitle, cheat.id, newState) }
+                                                .onSuccess { statusMessage = if (newState) "Đã bật: ${cheat.name}" else "Đã tắt: ${cheat.name}" }
+                                                .onFailure { statusMessage = it.message }
                                             cheats = cheatRepository.getCheats(gameTitle)
-                                            statusMessage = if (newState) "⚡ Đã bật: ${cheat.name}" else "⏸️ Đã tắt: ${cheat.name}"
                                         },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = Color(0xFF00E676),
@@ -225,26 +228,28 @@ fun CheatDialog(
                     textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 )
 
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("CB / Raw" to 0, "GameShark" to 2, "AR v3" to 3).forEach { (label, type) ->
+                        FilterChip(selected = selectedType == type, onClick = { selectedType = type },
+                            label = { Text(label, fontSize = 11.sp) })
+                    }
+                }
                 Text(
-                    "💡 Tự động nhận diện & chuẩn hóa các định dạng:\n" +
-                    "• CodeBreaker: 82xxxxxx yyyy (16-bit), 32xxxxxx yy (8-bit)\n" +
-                    "• Raw RAM: 02xxxxxx:yyyy hoặc 02xxxxxx yyyy\n" +
-                    "• GameShark / Action Replay: xxxxxxxx yyyyyyyy\n" +
-                    "• Hỗ trợ nhập nhiều dòng cùng lúc.",
-                    color = Color.Gray,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
+                    "Chỉ nhận ghi trực tiếp EWRAM. Hook, patch ROM, I/O, IWRAM và ghi gián tiếp bị chặn. Mã phải đúng phiên bản ROM; sai địa chỉ RAM vẫn có thể hỏng game. Tắt cheat không hoàn tác dữ liệu đã ghi.",
+                    color = Color.Gray, fontSize = 11.sp, lineHeight = 15.sp
                 )
 
                 Button(
                     onClick = {
                         if (cheatCodeInput.isNotBlank()) {
                             val name = cheatNameInput.ifBlank { "Cheat #${cheats.size + 1}" }
-                            cheatRepository.addCheat(gameTitle, name, cheatCodeInput)
-                            cheats = cheatRepository.getCheats(gameTitle)
-                            cheatNameInput = ""
-                            cheatCodeInput = ""
-                            statusMessage = "✅ Đã thêm và kích hoạt: $name"
+                            runCatching { cheatRepository.addCheat(gameTitle, name, cheatCodeInput, selectedType) }
+                                .onSuccess {
+                                    cheats = cheatRepository.getCheats(gameTitle)
+                                    cheatNameInput = ""
+                                    cheatCodeInput = ""
+                                    statusMessage = "Đã thêm và kích hoạt: $name"
+                                }.onFailure { statusMessage = it.message }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),

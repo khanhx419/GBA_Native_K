@@ -71,7 +71,7 @@ fun VirtualGamepad(
     var isTurboBPressed by remember { mutableStateOf(false) }
     var turboMask by remember { mutableStateOf(0) }
 
-    LaunchedEffect(isTurboAPressed) {
+    LaunchedEffect(isTurboAPressed, isEditingLayout) {
         if (isTurboAPressed && !isEditingLayout) {
             while (isTurboAPressed) {
                 turboMask = turboMask or GbaBridge.KEY_A
@@ -84,7 +84,7 @@ fun VirtualGamepad(
         }
     }
 
-    LaunchedEffect(isTurboBPressed) {
+    LaunchedEffect(isTurboBPressed, isEditingLayout) {
         if (isTurboBPressed && !isEditingLayout) {
             while (isTurboBPressed) {
                 turboMask = turboMask or GbaBridge.KEY_B
@@ -97,9 +97,11 @@ fun VirtualGamepad(
         }
     }
 
-    LaunchedEffect(dpadMask, actionMask, turboMask) {
+    LaunchedEffect(dpadMask, actionMask, turboMask, isEditingLayout) {
         if (!isEditingLayout) {
             onKeyMaskChanged(dpadMask or actionMask or turboMask)
+        } else {
+            onKeyMaskChanged(0)
         }
     }
 
@@ -781,35 +783,40 @@ fun FixedJoystick(
     } else {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown()
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val maxRadius = size.width * 0.38f
+                try {
+                    val down = awaitFirstDown()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxRadius = size.width * 0.38f
 
-                val updateKnob = { pos: Offset ->
-                    val dx = pos.x - center.x
-                    val dy = pos.y - center.y
-                    val dist = sqrt(dx * dx + dy * dy)
-                    val clampedDist = dist.coerceAtMost(maxRadius)
-                    val angle = atan2(dy.toDouble(), dx.toDouble())
-                    val clampedDx = (cos(angle) * clampedDist).toFloat()
-                    val clampedDy = (sin(angle) * clampedDist).toFloat()
-                    knobOffset = Offset(clampedDx, clampedDy)
-                    updateDirectionFromDelta(dx, dy, maxRadius, onDirectionChanged)
-                }
-
-                updateKnob(down.position)
-
-                do {
-                    val event = awaitPointerEvent()
-                    val pointer = event.changes.find { it.id == down.id }
-                    if (pointer != null && pointer.pressed) {
-                        updateKnob(pointer.position)
-                    } else {
-                        knobOffset = Offset.Zero
-                        onDirectionChanged(0)
-                        break
+                    val updateKnob = { pos: Offset ->
+                        val dx = pos.x - center.x
+                        val dy = pos.y - center.y
+                        val dist = sqrt(dx * dx + dy * dy)
+                        val clampedDist = dist.coerceAtMost(maxRadius)
+                        val angle = atan2(dy.toDouble(), dx.toDouble())
+                        val clampedDx = (cos(angle) * clampedDist).toFloat()
+                        val clampedDy = (sin(angle) * clampedDist).toFloat()
+                        knobOffset = Offset(clampedDx, clampedDy)
+                        updateDirectionFromDelta(dx, dy, maxRadius, onDirectionChanged)
                     }
-                } while (event.changes.any { it.pressed })
+
+                    updateKnob(down.position)
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.find { it.id == down.id }
+                        if (pointer != null && pointer.pressed) {
+                            updateKnob(pointer.position)
+                        } else {
+                            knobOffset = Offset.Zero
+                            onDirectionChanged(0)
+                            break
+                        }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    knobOffset = Offset.Zero
+                    onDirectionChanged(0)
+                }
             }
         }
     }
@@ -862,38 +869,44 @@ fun FloatingJoystick(
     } else {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown()
-                touchCenter = down.position
-                knobOffset = Offset.Zero
-                val maxRadius = 55.dp.toPx()
+                try {
+                    val down = awaitFirstDown()
+                    touchCenter = down.position
+                    knobOffset = Offset.Zero
+                    val maxRadius = 55.dp.toPx()
 
-                val updateFromPos = { currentPos: Offset ->
-                    val center = touchCenter ?: down.position
-                    val dx = currentPos.x - center.x
-                    val dy = currentPos.y - center.y
-                    val dist = sqrt(dx * dx + dy * dy)
-                    val clampedDist = dist.coerceAtMost(maxRadius)
-                    val angle = atan2(dy.toDouble(), dx.toDouble())
-                    val clampedDx = (cos(angle) * clampedDist).toFloat()
-                    val clampedDy = (sin(angle) * clampedDist).toFloat()
-                    knobOffset = Offset(clampedDx, clampedDy)
-                    updateDirectionFromDelta(dx, dy, maxRadius, onDirectionChanged)
-                }
-
-                updateFromPos(down.position)
-
-                do {
-                    val event = awaitPointerEvent()
-                    val pointer = event.changes.find { it.id == down.id }
-                    if (pointer != null && pointer.pressed) {
-                        updateFromPos(pointer.position)
-                    } else {
-                        touchCenter = null
-                        knobOffset = Offset.Zero
-                        onDirectionChanged(0)
-                        break
+                    val updateFromPos = { currentPos: Offset ->
+                        val center = touchCenter ?: down.position
+                        val dx = currentPos.x - center.x
+                        val dy = currentPos.y - center.y
+                        val dist = sqrt(dx * dx + dy * dy)
+                        val clampedDist = dist.coerceAtMost(maxRadius)
+                        val angle = atan2(dy.toDouble(), dx.toDouble())
+                        val clampedDx = (cos(angle) * clampedDist).toFloat()
+                        val clampedDy = (sin(angle) * clampedDist).toFloat()
+                        knobOffset = Offset(clampedDx, clampedDy)
+                        updateDirectionFromDelta(dx, dy, maxRadius, onDirectionChanged)
                     }
-                } while (event.changes.any { it.pressed })
+
+                    updateFromPos(down.position)
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.find { it.id == down.id }
+                        if (pointer != null && pointer.pressed) {
+                            updateFromPos(pointer.position)
+                        } else {
+                            touchCenter = null
+                            knobOffset = Offset.Zero
+                            onDirectionChanged(0)
+                            break
+                        }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    touchCenter = null
+                    knobOffset = Offset.Zero
+                    onDirectionChanged(0)
+                }
             }
         }
     }
@@ -987,22 +1000,27 @@ fun CircularDPad(
     } else {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown()
-                touchPos = down.position
-                updateDirection(down.position, size.width.toFloat(), onDirectionChanged)
+                try {
+                    val down = awaitFirstDown()
+                    touchPos = down.position
+                    updateDirection(down.position, size.width.toFloat(), onDirectionChanged)
 
-                do {
-                    val event = awaitPointerEvent()
-                    val pointer = event.changes.find { it.id == down.id }
-                    if (pointer != null && pointer.pressed) {
-                        touchPos = pointer.position
-                        updateDirection(pointer.position, size.width.toFloat(), onDirectionChanged)
-                    } else {
-                        touchPos = null
-                        onDirectionChanged(0)
-                        break
-                    }
-                } while (event.changes.any { it.pressed })
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.find { it.id == down.id }
+                        if (pointer != null && pointer.pressed) {
+                            touchPos = pointer.position
+                            updateDirection(pointer.position, size.width.toFloat(), onDirectionChanged)
+                        } else {
+                            touchPos = null
+                            onDirectionChanged(0)
+                            break
+                        }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    touchPos = null
+                    onDirectionChanged(0)
+                }
             }
         }
     }
@@ -1138,9 +1156,11 @@ fun GamepadButton(
                 isPressed = true
                 onPressState(true)
 
-                eventStreamHasUpOrCancel(down.id)
-                isPressed = false
-                onPressState(false)
+                try { eventStreamHasUpOrCancel(down.id) }
+                finally {
+                    isPressed = false
+                    onPressState(false)
+                }
             }
         }
     }
@@ -1180,9 +1200,11 @@ fun PillButton(
                 isPressed = true
                 onPressState(true)
 
-                eventStreamHasUpOrCancel(down.id)
-                isPressed = false
-                onPressState(false)
+                try { eventStreamHasUpOrCancel(down.id) }
+                finally {
+                    isPressed = false
+                    onPressState(false)
+                }
             }
         }
     }

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <atomic>
 #include <aaudio/AAudio.h>
+#include "audio_ring.h"
 
 class AudioEngine {
 public:
@@ -28,9 +29,8 @@ public:
 
 private:
     static constexpr size_t RING_BUFFER_CAPACITY_FRAMES = 8192;
-    int16_t mRingBuffer[RING_BUFFER_CAPACITY_FRAMES * 2];
-    std::atomic<size_t> mWriteHead{0};
-    std::atomic<size_t> mReadHead{0};
+    AudioRing<RING_BUFFER_CAPACITY_FRAMES> mRing;
+    std::atomic<bool> mResetRequested{false};
 
     AAudioStream* mStream = nullptr;
     int mSampleRate = 44100;

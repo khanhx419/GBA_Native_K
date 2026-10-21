@@ -2,6 +2,8 @@ package com.gba.nativeemu.cheat
 
 import android.content.Context
 import android.util.Log
+import android.util.AtomicFile
+import com.gba.nativeemu.storage.SaveRepository
 import com.gba.nativeemu.core.GbaBridge
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,64 +18,6 @@ class CheatRepository(private val context: Context) {
             return name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         }
 
-        fun normalizeCheatLine(rawLine: String): String {
-            if (rawLine.isBlank()) return ""
-            val clean = rawLine.trim().uppercase()
-            val hexOnly = clean.replace(Regex("[^0-9A-F]"), "")
-
-            // 1. Exactly 12 hex chars: e.g. 82025840 0001 or 02025840:0001 -> CodeBreaker 16-bit
-            if (hexOnly.length == 12) {
-                var addr = hexOnly.substring(0, 8)
-                val value = hexOnly.substring(8, 12)
-                if (addr.startsWith("02")) addr = "82" + addr.substring(2)
-                else if (addr.startsWith("03")) addr = "83" + addr.substring(2)
-                return "$addr $value"
-            }
-
-            // 2. Exactly 10 hex chars: e.g. 02025840 44 or 32025840 44 -> CodeBreaker 8-bit
-            if (hexOnly.length == 10) {
-                var addr = hexOnly.substring(0, 8)
-                val value = hexOnly.substring(8, 10).padStart(4, '0')
-                if (addr.startsWith("02")) addr = "32" + addr.substring(2)
-                else if (addr.startsWith("03")) addr = "33" + addr.substring(2)
-                else if (!addr.startsWith("32") && !addr.startsWith("33")) addr = "32" + addr.substring(2)
-                return "$addr $value"
-            }
-
-            // 3. Exactly 16 hex chars: e.g. GameShark v3 / AR MAX
-            if (hexOnly.length == 16) {
-                return "${hexOnly.substring(0, 8)} ${hexOnly.substring(8, 16)}"
-            }
-
-            // 4. Split by whitespace or colon / equal
-            val parts = clean.split(Regex("[\\s:=]+")).filter { it.isNotBlank() }
-            if (parts.size == 2) {
-                var p1 = parts[0]
-                var p2 = parts[1]
-                if (p1.length == 8 && p2.length <= 4) {
-                    val isByte = p2.length <= 2
-                    p2 = p2.padStart(4, '0')
-                    if (p1.startsWith("02")) {
-                        p1 = if (isByte) "32" + p1.substring(2) else "82" + p1.substring(2)
-                    } else if (p1.startsWith("03")) {
-                        p1 = if (isByte) "33" + p1.substring(2) else "83" + p1.substring(2)
-                    }
-                    return "$p1 $p2"
-                }
-                if (p1.length == 8 && p2.length == 8) {
-                    return "$p1 $p2"
-                }
-            }
-
-            return clean
-        }
-
-        fun normalizeCheatCode(rawCode: String): String {
-            return rawCode.trim().split(Regex("[\\r\\n]+"))
-                .map { normalizeCheatLine(it) }
-                .filter { it.isNotBlank() }
-                .joinToString("\n")
-        }
     }
 
     private val cheatsDir = File(context.filesDir, "cheats").apply { mkdirs() }
@@ -83,6 +27,17 @@ class CheatRepository(private val context: Context) {
         return File(cheatsDir, "${sanitized}_cheats.json")
     }
 
+    fun migrateLegacyCheats(title: String, id: String) {
+        val claims = context.getSharedPreferences("legacy_cheat_claims", Context.MODE_PRIVATE)
+        val key = sanitizeFileName(title)
+        if (claims.contains(key)) return
+        val old = getCheatFile(title)
+        if (old.exists() && !getCheatFile(id).exists()) {
+            saveCheats(id, getCheats(title).map { it.copy(enabled = false) })
+        }
+        check(claims.edit().putString(key, id).commit())
+    }
+
     fun getCheats(gameTitle: String): List<CheatItem> {
         val file = getCheatFile(gameTitle)
         if (!file.exists() || file.length() == 0L) return emptyList()
@@ -90,7 +45,7 @@ class CheatRepository(private val context: Context) {
         return try {
             val content = file.readText(Charsets.UTF_8)
             val jsonArray = JSONArray(content)
-            jsonArrayToCheats(jsonArray)
+            jsonArrayToCheats(jsonArray, preserveEnabled = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load cheats for $gameTitle", e)
             emptyList()
@@ -101,10 +56,16 @@ class CheatRepository(private val context: Context) {
         try {
             val file = getCheatFile(gameTitle)
             val jsonArray = cheatsToJsonArray(cheats)
-            file.writeText(jsonArray.toString(2), Charsets.UTF_8)
+            val atomic = AtomicFile(file)
+            val output = atomic.startWrite()
+            try {
+                output.write(jsonArray.toString(2).toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(output)
+            } catch (e: Exception) { atomic.failWrite(output); throw e }
             Log.i(TAG, "Saved ${cheats.size} cheats for $gameTitle")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save cheats for $gameTitle", e)
+            throw e
         }
     }
 
@@ -112,17 +73,24 @@ class CheatRepository(private val context: Context) {
         gameTitle: String,
         name: String,
         code: String,
-        type: Int = GbaBridge.CHEAT_AUTODETECT
+        type: Int = GbaBridge.CHEAT_AUTODETECT,
+        enabled: Boolean = true
     ): CheatItem {
         val current = getCheats(gameTitle).toMutableList()
-        val normalizedCode = normalizeCheatCode(code)
+        val parsed = CheatCode.parse(code, type)
         val newItem = CheatItem(
             id = UUID.randomUUID().toString(),
             name = name.ifBlank { "Cheat #${current.size + 1}" },
-            code = normalizedCode,
-            enabled = true,
-            type = type
+            code = parsed.code,
+            enabled = enabled,
+            type = parsed.type
         )
+        if (enabled) {
+            require(GbaBridge.nativeAddCheat(newItem.name, newItem.code, newItem.type, validateOnly = true)) {
+                "Mã bị chặn: chỉ hỗ trợ ghi trực tiếp EWRAM, không hook/patch/ghi gián tiếp."
+            }
+        }
+        if (enabled) check(SaveRepository(context).saveCheatCheckpoint(gameTitle)) { "Không tạo được bản khôi phục trước cheat." }
         current.add(newItem)
         saveCheats(gameTitle, current)
         applyActiveCheats(gameTitle)
@@ -130,11 +98,24 @@ class CheatRepository(private val context: Context) {
     }
 
     fun toggleCheat(gameTitle: String, id: String, enabled: Boolean) {
+        if (enabled) {
+            val item = getCheats(gameTitle).first { it.id == id }
+            val parsed = CheatCode.parse(item.code, item.type)
+            require(GbaBridge.nativeAddCheat(item.name, parsed.code, parsed.type, validateOnly = true)) {
+                "Mã không hợp lệ hoặc tác động vùng nhớ bị chặn."
+            }
+        }
+        if (enabled) check(SaveRepository(context).saveCheatCheckpoint(gameTitle)) { "Không tạo được bản khôi phục trước cheat." }
         val current = getCheats(gameTitle).map {
             if (it.id == id) it.copy(enabled = enabled) else it
         }
         saveCheats(gameTitle, current)
         applyActiveCheats(gameTitle)
+    }
+
+    fun disableAll(gameTitle: String) {
+        GbaBridge.nativeClearCheats()
+        saveCheats(gameTitle, getCheats(gameTitle).map { it.copy(enabled = false) })
     }
 
     fun deleteCheat(gameTitle: String, id: String) {
@@ -154,7 +135,14 @@ class CheatRepository(private val context: Context) {
             var appliedCount = 0
 
             for (cheat in active) {
-                val ok = GbaBridge.nativeAddCheat(cheat.name, cheat.code, cheat.type)
+                val ok = runCatching {
+                    val parsed = CheatCode.parse(cheat.code, cheat.type)
+                    GbaBridge.nativeAddCheat(cheat.name, parsed.code, parsed.type)
+                }.getOrDefault(false)
+                if (!ok) {
+                    val updated = getCheats(gameTitle).map { if (it.id == cheat.id) it.copy(enabled = false) else it }
+                    saveCheats(gameTitle, updated)
+                }
                 if (ok) appliedCount++
             }
             Log.i(TAG, "Applied $appliedCount / ${active.size} active cheats to engine for $gameTitle")
@@ -178,7 +166,7 @@ class CheatRepository(private val context: Context) {
         return array
     }
 
-    fun jsonArrayToCheats(jsonArray: JSONArray): List<CheatItem> {
+    fun jsonArrayToCheats(jsonArray: JSONArray, preserveEnabled: Boolean = false): List<CheatItem> {
         val list = mutableListOf<CheatItem>()
         for (i in 0 until jsonArray.length()) {
             val obj = jsonArray.optJSONObject(i) ?: continue
@@ -187,7 +175,7 @@ class CheatRepository(private val context: Context) {
                     id = obj.optString("id", UUID.randomUUID().toString()),
                     name = obj.optString("name", "Cheat"),
                     code = obj.optString("code", ""),
-                    enabled = obj.optBoolean("enabled", true),
+                    enabled = preserveEnabled && obj.optBoolean("enabled", false),
                     type = obj.optInt("type", GbaBridge.CHEAT_AUTODETECT)
                 )
             )

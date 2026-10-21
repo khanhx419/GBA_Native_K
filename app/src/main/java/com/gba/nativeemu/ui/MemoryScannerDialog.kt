@@ -25,6 +25,9 @@ import com.gba.nativeemu.core.GbaBridge
 import com.gba.nativeemu.scanner.GbaItemDatabase
 import com.gba.nativeemu.scanner.MemoryScanner
 import com.gba.nativeemu.scanner.ScanResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MemoryScannerDialog(
@@ -40,6 +43,15 @@ fun MemoryScannerDialog(
     var results by remember { mutableStateOf(memoryScanner.results) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(selectedValType) {
+        if (selectedValType != memoryScanner.currentValueType) {
+            memoryScanner.reset()
+            results = emptyList()
+        }
+    }
+    val scope = rememberCoroutineScope()
+    var isSearching by remember { mutableStateOf(false) }
+
     // Dialog state for editing a single address
     var editingItem by remember { mutableStateOf<ScanResult?>(null) }
     var editNewValueInput by remember { mutableStateOf("") }
@@ -48,9 +60,6 @@ fun MemoryScannerDialog(
     var showItemPickerForSearch by remember { mutableStateOf(false) }
     var showItemPickerForEdit by remember { mutableStateOf(false) }
 
-    // Batch edit dialog
-    var showBatchEditDialog by remember { mutableStateOf(false) }
-    var batchEditValueInput by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -150,18 +159,21 @@ fun MemoryScannerDialog(
                 ) {
                     FilterChip(
                         selected = selectedValType == GbaBridge.SCAN_TYPE_U16,
+                        enabled = !isSearching,
                         onClick = { selectedValType = GbaBridge.SCAN_TYPE_U16 },
                         label = { Text("16-bit (Item/HP)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedValType == GbaBridge.SCAN_TYPE_U8,
+                        enabled = !isSearching,
                         onClick = { selectedValType = GbaBridge.SCAN_TYPE_U8 },
                         label = { Text("8-bit (Level)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedValType == GbaBridge.SCAN_TYPE_U32,
+                        enabled = !isSearching,
                         onClick = { selectedValType = GbaBridge.SCAN_TYPE_U32 },
                         label = { Text("32-bit (Tiền/EXP)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
@@ -195,11 +207,27 @@ fun MemoryScannerDialog(
                 ) {
                     Button(
                         onClick = {
-                            val v = searchValueInput.trim().toIntOrNull() ?: 0
-                            val res = memoryScanner.searchFirst(v, selectedValType, selectedCompType)
-                            results = res
-                            statusMessage = "🔍 Tìm lần đầu: Tìm thấy ${res.size} ô nhớ khớp!"
+                            val v = searchValueInput.trim().toLongOrNull()
+                            if (v == null || v !in 0..0xFFFFFFFFL ||
+                                (selectedValType == 1 && v > 255) || (selectedValType == 2 && v > 65535)) {
+                                statusMessage = "Giá trị không hợp lệ với kiểu dữ liệu đã chọn."
+                            } else {
+                                isSearching = true
+                                val width = selectedValType
+                                val compare = selectedCompType
+                                scope.launch {
+                                    try {
+                                        results = withContext(Dispatchers.Default) {
+                                            memoryScanner.searchFirst(v.toInt(), width, compare)
+                                        }
+                                        statusMessage = "Tìm lần đầu: ${results.size} ứng viên."
+                                    } catch (e: Exception) {
+                                        statusMessage = e.message
+                                    } finally { isSearching = false }
+                                }
+                            }
                         },
+                        enabled = !isSearching,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0288D1)),
                         modifier = Modifier.weight(1.3f),
                         shape = RoundedCornerShape(10.dp)
@@ -211,12 +239,27 @@ fun MemoryScannerDialog(
 
                     Button(
                         onClick = {
-                            val v = searchValueInput.trim().toIntOrNull() ?: 0
-                            val res = memoryScanner.searchNext(v, selectedValType, selectedCompType)
-                            results = res
-                            statusMessage = "🎯 Đã lọc tiếp: Còn lại ${res.size} ô nhớ!"
+                            val v = searchValueInput.trim().toLongOrNull()
+                            if (v == null || v !in 0..0xFFFFFFFFL ||
+                                (selectedValType == 1 && v > 255) || (selectedValType == 2 && v > 65535)) {
+                                statusMessage = "Giá trị không hợp lệ với kiểu dữ liệu đã chọn."
+                            } else {
+                                isSearching = true
+                                val width = selectedValType
+                                val compare = selectedCompType
+                                scope.launch {
+                                    try {
+                                        results = withContext(Dispatchers.Default) {
+                                            memoryScanner.searchNext(v.toInt(), width, compare)
+                                        }
+                                        statusMessage = "Lọc tiếp: ${results.size} ứng viên."
+                                    } catch (e: Exception) {
+                                        statusMessage = e.message
+                                    } finally { isSearching = false }
+                                }
+                            }
                         },
-                        enabled = results.isNotEmpty(),
+                        enabled = results.isNotEmpty() && !isSearching,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF388E3C)),
                         modifier = Modifier.weight(1.2f),
                         shape = RoundedCornerShape(10.dp)
@@ -233,6 +276,7 @@ fun MemoryScannerDialog(
                             searchValueInput = ""
                             statusMessage = "Đã đặt lại bộ nhớ quét"
                         },
+                        enabled = !isSearching,
                         modifier = Modifier.weight(0.9f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -240,45 +284,7 @@ fun MemoryScannerDialog(
                     }
                 }
 
-                // --- 4. THAO TÁC HÀNG LOẠT (KHI CÓ KẾT QUẢ) ---
-                if (results.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                batchEditValueInput = searchValueInput
-                                showBatchEditDialog = true
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Sửa tất cả", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val codes = results.take(20).mapNotNull {
-                                    memoryScanner.generateCheatCode(it.address, it.value, selectedValType)
-                                }
-                                if (codes.isNotEmpty()) {
-                                    val cheatName = "Batch Scanner (${results.size} ô)"
-                                    cheatRepository.addCheat(gameTitle, cheatName, codes.joinToString("\n"))
-                                    statusMessage = "⚡ Đã tạo mã Cheat cho ${codes.size} ô nhớ!"
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFFFFD600))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Lưu Cheat", fontSize = 11.sp)
-                        }
-                    }
-                }
+                Text("Kết quả dò chỉ là ứng viên, không xác nhận đây là item/HP. Hãy đổi giá trị trong game rồi lọc tiếp; chỉ sửa từng địa chỉ đã kiểm tra.", fontSize = 11.sp, color = Color.Gray)
 
                 HorizontalDivider(color = Color(0x33FFFFFF), modifier = Modifier.padding(vertical = 2.dp))
 
@@ -298,13 +304,14 @@ fun MemoryScannerDialog(
                         )
                     }
                 } else {
+                    Text("Hiển thị tối đa 500 ứng viên; lọc tiếp để thu hẹp kết quả.", fontSize = 11.sp, color = Color.Gray)
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(results) { item ->
+                        items(results.take(500), key = { it.address }) { item ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E28)),
@@ -342,7 +349,7 @@ fun MemoryScannerDialog(
                                         Button(
                                             onClick = {
                                                 editingItem = item
-                                                editNewValueInput = item.value.toString()
+                                                editNewValueInput = (item.value.toLong() and 0xFFFFFFFFL).toString()
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C3E50)),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -357,8 +364,8 @@ fun MemoryScannerDialog(
                                                 if (code != null) {
                                                     val itemName = GbaItemDatabase.getItemName(item.value) ?: item.formattedAddr
                                                     val cheatName = "Cheat $itemName (${item.value})"
-                                                    cheatRepository.addCheat(gameTitle, cheatName, code)
-                                                    statusMessage = "⚡ Đã tạo mã Cheat: $cheatName"
+                                                    cheatRepository.addCheat(gameTitle, cheatName, code, type = 1, enabled = false)
+                                                    statusMessage = "⚡ Đã lưu cheat ở trạng thái TẮT: $cheatName"
                                                 }
                                             },
                                             modifier = Modifier.size(30.dp)
@@ -427,12 +434,15 @@ fun MemoryScannerDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        val nv = editNewValueInput.trim().toIntOrNull()
+                        val input = editNewValueInput.trim().toLongOrNull()
+                        val nv = input?.takeIf { it in 0..0xFFFFFFFFL }?.toInt()
                         if (nv != null) {
                             val ok = memoryScanner.editValue(target.address, nv, selectedValType)
                             if (ok) {
                                 results = memoryScanner.results
-                                statusMessage = "✅ Đã sửa ô nhớ ${target.formattedAddr} thành $nv"
+                                statusMessage = "Đã sửa ô nhớ ${target.formattedAddr} thành $input"
+                            } else {
+                                statusMessage = "Không ghi được: kiểm tra giá trị, địa chỉ và bản khôi phục."
                             }
                         }
                         editingItem = null
@@ -443,49 +453,6 @@ fun MemoryScannerDialog(
             },
             dismissButton = {
                 TextButton(onClick = { editingItem = null }) {
-                    Text("Hủy")
-                }
-            }
-        )
-    }
-
-    // --- DIALOG SỬA TẤT CẢ ---
-    if (showBatchEditDialog) {
-        AlertDialog(
-            onDismissRequest = { showBatchEditDialog = false },
-            title = {
-                Text("Sửa Tất Cả ${results.size} Ô Nhớ", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nhập giá trị mới để ghi đè vào toàn bộ các địa chỉ đang tìm được:", fontSize = 12.sp, color = Color.Gray)
-                    OutlinedTextField(
-                        value = batchEditValueInput,
-                        onValueChange = { batchEditValueInput = it },
-                        label = { Text("Giá trị mới") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val nv = batchEditValueInput.trim().toIntOrNull()
-                        if (nv != null) {
-                            val count = memoryScanner.editAll(nv, selectedValType)
-                            results = memoryScanner.results
-                            statusMessage = "✅ Đã sửa $count ô nhớ thành $nv!"
-                        }
-                        showBatchEditDialog = false
-                    }
-                ) {
-                    Text("GHI ĐÈ TẤT CẢ")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBatchEditDialog = false }) {
                     Text("Hủy")
                 }
             }

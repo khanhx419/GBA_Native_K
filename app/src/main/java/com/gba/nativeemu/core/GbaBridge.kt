@@ -72,18 +72,14 @@ object GbaBridge {
     external fun nativeGetVideoBuffer(): IntArray
     external fun nativeSaveState(slot: Int, path: String): Boolean
     external fun nativeLoadState(slot: Int, path: String): Boolean
+    external fun nativeValidateState(bytes: ByteArray): Boolean
     external fun nativeSaveBattery(path: String): Boolean
     external fun nativeLoadBattery(path: String): Boolean
-    external fun nativeAddCheat(name: String, code: String, type: Int): Boolean
+    external fun nativeAddCheat(name: String, code: String, type: Int, validateOnly: Boolean = false): Boolean
     external fun nativeClearCheats()
     external fun nativeWriteMemory(address: Int, value: Int, size: Int): Boolean
     external fun nativeReadMemory(address: Int, size: Int): Int
-    external fun nativeScanMemory(
-        targetVal: Int,
-        valType: Int,
-        compType: Int,
-        prevAddrs: IntArray?
-    ): IntArray
+    external fun nativeSnapshotRam(): ByteArray
     external fun nativeSetFastForward(ratio: Float)
     external fun nativeSetAudioMute(muted: Boolean)
     external fun nativeSetAudioVolume(volume: Float)

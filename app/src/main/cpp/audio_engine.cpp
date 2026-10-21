@@ -17,7 +17,7 @@ static aaudio_data_callback_result_t aaudioCallback(
 }
 
 AudioEngine::AudioEngine() {
-    std::memset(mRingBuffer, 0, sizeof(mRingBuffer));
+
 }
 
 AudioEngine::~AudioEngine() {
@@ -30,9 +30,8 @@ bool AudioEngine::start(int sampleRate) {
     }
 
     mSampleRate = sampleRate;
-    mWriteHead.store(0);
-    mReadHead.store(0);
-    std::memset(mRingBuffer, 0, sizeof(mRingBuffer));
+    mResetRequested.store(true);
+
 
     AAudioStreamBuilder* builder = nullptr;
     aaudio_result_t result = AAudio_createStreamBuilder(&builder);
@@ -93,9 +92,8 @@ void AudioEngine::resume() {
 }
 
 void AudioEngine::reset() {
-    mWriteHead.store(0);
-    mReadHead.store(0);
-    std::memset(mRingBuffer, 0, sizeof(mRingBuffer));
+    mResetRequested.store(true);
+
 }
 
 void AudioEngine::setMuted(bool muted) {
@@ -109,22 +107,7 @@ void AudioEngine::setVolume(float volume) {
 void AudioEngine::writeSamples(const int16_t* samples, size_t numFrames) {
     if (!mIsRunning.load() || numFrames == 0) return;
 
-    size_t w = mWriteHead.load(std::memory_order_relaxed);
-    size_t r = mReadHead.load(std::memory_order_acquire);
-
-    size_t availableSpace = RING_BUFFER_CAPACITY_FRAMES - ((w - r) % RING_BUFFER_CAPACITY_FRAMES) - 1;
-    if (availableSpace < numFrames) {
-        size_t framesToDrop = numFrames - availableSpace;
-        mReadHead.store((r + framesToDrop) % RING_BUFFER_CAPACITY_FRAMES, std::memory_order_release);
-    }
-
-    for (size_t i = 0; i < numFrames; ++i) {
-        size_t idx = (w + i) % RING_BUFFER_CAPACITY_FRAMES;
-        mRingBuffer[idx * 2] = samples[i * 2];
-        mRingBuffer[idx * 2 + 1] = samples[i * 2 + 1];
-    }
-
-    mWriteHead.store((w + numFrames) % RING_BUFFER_CAPACITY_FRAMES, std::memory_order_release);
+    mRing.write(samples, numFrames);
 }
 
 aaudio_data_callback_result_t AudioEngine::onAudioReady(
@@ -133,33 +116,12 @@ aaudio_data_callback_result_t AudioEngine::onAudioReady(
 
     int16_t* out = static_cast<int16_t*>(audioData);
 
-    if (mMuted.load(std::memory_order_relaxed)) {
-        std::memset(out, 0, numFrames * 2 * sizeof(int16_t));
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    if (mResetRequested.exchange(false, std::memory_order_acq_rel)) {
+        mRing.discard();
     }
-
-    size_t r = mReadHead.load(std::memory_order_relaxed);
-    size_t w = mWriteHead.load(std::memory_order_acquire);
-
-    size_t availableFrames = (w >= r) ? (w - r) : (RING_BUFFER_CAPACITY_FRAMES - r + w);
-    size_t framesToRead = std::min(static_cast<size_t>(numFrames), availableFrames);
-    float vol = mVolume.load(std::memory_order_relaxed);
-
-    for (size_t i = 0; i < framesToRead; ++i) {
-        size_t idx = (r + i) % RING_BUFFER_CAPACITY_FRAMES;
-        if (vol >= 0.99f) {
-            out[i * 2] = mRingBuffer[idx * 2];
-            out[i * 2 + 1] = mRingBuffer[idx * 2 + 1];
-        } else {
-            out[i * 2] = static_cast<int16_t>(mRingBuffer[idx * 2] * vol);
-            out[i * 2 + 1] = static_cast<int16_t>(mRingBuffer[idx * 2 + 1] * vol);
-        }
-    }
-
-    if (framesToRead < static_cast<size_t>(numFrames)) {
-        std::memset(out + framesToRead * 2, 0, (numFrames - framesToRead) * 2 * sizeof(int16_t));
-    }
-
-    mReadHead.store((r + framesToRead) % RING_BUFFER_CAPACITY_FRAMES, std::memory_order_release);
+    const float volume = mMuted.load(std::memory_order_relaxed) ? 0.0f :
+        mVolume.load(std::memory_order_relaxed);
+    const size_t read = mRing.read(out, static_cast<size_t>(numFrames), volume);
+    std::memset(out + read * 2, 0, (numFrames - read) * 2 * sizeof(int16_t));
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }

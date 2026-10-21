@@ -9,7 +9,7 @@ data class ScanResult(
     val formattedAddr: String = "0x" + (address.toLong() and 0xFFFFFFFFL).toString(16).uppercase().padStart(8, '0')
 )
 
-class MemoryScanner {
+class MemoryScanner(private val beforeWrite: () -> Boolean = { true }) {
 
     var results: List<ScanResult> = emptyList()
         private set
@@ -26,44 +26,23 @@ class MemoryScanner {
             return results
         }
 
-        val addrs = GbaBridge.nativeScanMemory(targetVal, valType, compType, null)
-        val list = ArrayList<ScanResult>(addrs.size)
-
-        for (addr in addrs) {
-            val cur = GbaBridge.nativeReadMemory(addr, valType)
-            list.add(ScanResult(address = addr, value = cur, prevValue = cur))
-        }
-
-        results = list
+        results = RamSearch.search(GbaBridge.nativeSnapshotRam(), valType, compType, targetVal)
         return results
     }
 
     fun searchNext(targetVal: Int, valType: Int, compType: Int): List<ScanResult> {
-        currentValueType = valType
+        require(valType == currentValueType) { "Đổi kiểu dữ liệu cần tìm lại từ đầu." }
+        if (results.isEmpty() || !GbaBridge.isLibraryLoaded || !GbaBridge.nativeIsRomLoaded()) return results
+        results = RamSearch.search(GbaBridge.nativeSnapshotRam(), valType, compType, targetVal, results)
         currentCompareType = compType
-
-        if (results.isEmpty() || !GbaBridge.isLibraryLoaded || !GbaBridge.nativeIsRomLoaded()) {
-            return results
-        }
-
-        val prevAddrs = results.map { it.address }.toIntArray()
-        val prevMap = results.associate { it.address to it.value }
-
-        val addrs = GbaBridge.nativeScanMemory(targetVal, valType, compType, prevAddrs)
-        val list = ArrayList<ScanResult>(addrs.size)
-
-        for (addr in addrs) {
-            val cur = GbaBridge.nativeReadMemory(addr, valType)
-            val prev = prevMap[addr] ?: cur
-            list.add(ScanResult(address = addr, value = cur, prevValue = prev))
-        }
-
-        results = list
         return results
     }
 
     fun editValue(address: Int, newVal: Int, valType: Int): Boolean {
         if (!GbaBridge.isLibraryLoaded || !GbaBridge.nativeIsRomLoaded()) return false
+        if (valType != currentValueType || !RamSearch.validAddress(address, valType)) return false
+        if (valType == 1 && newVal !in 0..255 || valType == 2 && newVal !in 0..65535) return false
+        if (!beforeWrite()) return false
         val ok = GbaBridge.nativeWriteMemory(address, newVal, valType)
         if (ok) {
             results = results.map {
@@ -73,27 +52,11 @@ class MemoryScanner {
         return ok
     }
 
-    fun editAll(newVal: Int, valType: Int): Int {
-        if (!GbaBridge.isLibraryLoaded || !GbaBridge.nativeIsRomLoaded()) return 0
-        var count = 0
-        for (item in results) {
-            val ok = GbaBridge.nativeWriteMemory(item.address, newVal, valType)
-            if (ok) {
-                item.value = newVal
-                count++
-            }
-        }
-        return count
-    }
-
     fun generateCheatCode(address: Int, value: Int, valType: Int): String? {
         val uAddr = address.toLong() and 0xFFFFFFFFL
-        val isEwram = uAddr in 0x02000000L until 0x02040000L
-        val isIwram = uAddr in 0x03000000L until 0x03008000L
-        if (!isEwram && !isIwram) return null
-
-        val prefix16 = if (isEwram) "82" else "83"
-        val prefix8 = if (isEwram) "32" else "33"
+        if (!RamSearch.validAddress(address, valType)) return null
+        val prefix16 = "82"
+        val prefix8 = "32"
         val offsetHex = (uAddr and 0x00FFFFFFL).toString(16).uppercase().padStart(6, '0')
 
         return when (valType) {

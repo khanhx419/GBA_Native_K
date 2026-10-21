@@ -9,19 +9,35 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 data class RomInfo(
     val title: String,
     val filePath: String,
     val fileSize: Long,
-    val lastPlayed: Long
-)
+    val lastPlayed: Long,
+    val romId: String = ""
+) {
+    val storageKey: String by lazy { romId.ifBlank { RomManager.hashRom(File(filePath)) } }
+}
 
 class RomManager(private val context: Context) {
     companion object {
         private const val TAG = "RomManager"
         private const val PREFS_NAME = "gba_rom_prefs"
         private const val KEY_RECENTS = "recent_roms"
+        fun hashRom(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
     }
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -42,7 +58,8 @@ class RomManager(private val context: Context) {
                             title = obj.getString("title"),
                             filePath = path,
                             fileSize = file.length(),
-                            lastPlayed = obj.getLong("lastPlayed")
+                            lastPlayed = obj.getLong("lastPlayed"),
+                            romId = obj.optString("romId", "")
                         )
                     )
                 }
@@ -63,6 +80,7 @@ class RomManager(private val context: Context) {
                 put("title", item.title)
                 put("path", item.filePath)
                 put("lastPlayed", item.lastPlayed)
+                put("romId", item.storageKey)
             }
             arr.put(obj)
         }
@@ -88,32 +106,36 @@ class RomManager(private val context: Context) {
     }
 
     fun importRomFromUri(uri: Uri): RomInfo? {
-        var fileName = "game.gba"
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0) {
-                    fileName = cursor.getString(nameIdx) ?: "game.gba"
-                }
-            }
-        }
-
-        val destFile = File(romsDir, fileName)
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+            var fileName = "game.gba"
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) fileName = cursor.getString(index) ?: fileName
                 }
             }
-            val title = extractGbaTitle(destFile)
-            val info = RomInfo(
-                title = title,
-                filePath = destFile.absolutePath,
-                fileSize = destFile.length(),
-                lastPlayed = System.currentTimeMillis()
-            )
-            recordRomPlayed(info)
-            info
+            // A provider's display name must never become a path. Store by content hash.
+            val temporary = File.createTempFile("rom-", ".tmp", romsDir)
+            try {
+                val input = context.contentResolver.openInputStream(uri) ?: return null
+                input.use { source -> temporary.outputStream().use { out ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 64L * 1024 * 1024) { "ROM quá lớn." }
+                        out.write(buffer, 0, count)
+                    }
+                } }
+                require(temporary.length() >= 0xC0) { "ROM quá ngắn." }
+                val id = hashRom(temporary)
+                val destFile = File(romsDir, "$id.gba")
+                val title = extractGbaTitle(temporary).let { if (it == temporary.nameWithoutExtension) File(fileName).nameWithoutExtension else it }
+                if (!destFile.exists()) check(temporary.renameTo(destFile))
+                RomInfo(title, destFile.absolutePath, destFile.length(), System.currentTimeMillis(), id)
+            } finally { temporary.delete() }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to import ROM from URI", e)
             null

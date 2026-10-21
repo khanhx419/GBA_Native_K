@@ -94,7 +94,7 @@ class SettingsManager(context: Context) {
             orientationMode = prefs.getInt(KEY_ORIENTATION, EmulatorSettings.ORIENTATION_AUTO),
             hideGamepad = prefs.getBoolean(KEY_HIDE_GAMEPAD, false),
             movementMode = prefs.getInt(KEY_MOVEMENT_MODE, EmulatorSettings.MOVEMENT_DPAD)
-        )
+        ).validated()
     }
 
     fun saveSettings(settings: EmulatorSettings) {
@@ -146,7 +146,7 @@ class SettingsManager(context: Context) {
         val x = prefs.getFloat("${keyPrefix}_x", 0f)
         val y = prefs.getFloat("${keyPrefix}_y", 0f)
         val s = prefs.getFloat("${keyPrefix}_scale", 1.0f)
-        return ElementLayout(x, y, s)
+        return ElementLayout(x, y, s).validated()
     }
 
     private fun saveElement(editor: SharedPreferences.Editor, keyPrefix: String, el: ElementLayout) {
