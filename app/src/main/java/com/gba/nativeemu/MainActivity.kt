@@ -6,6 +6,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.hardware.input.InputManager
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -21,11 +31,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gba.nativeemu.core.GbaBridge
+import com.gba.nativeemu.core.EmulationRunner
 import com.gba.nativeemu.core.RomInfo
 import com.gba.nativeemu.cheat.CheatRepository
 import com.gba.nativeemu.core.RomManager
@@ -36,17 +48,25 @@ import com.gba.nativeemu.ui.*
 import com.gba.nativeemu.ui.theme.GbaNativeTheme
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
+    private var incomingUri by mutableStateOf<Uri?>(null)
+    @Volatile private var loadingCore = false
+    private var pendingBinding by mutableStateOf<Int?>(null)
+    private var showControllerBindings by mutableStateOf(false)
+    private lateinit var bindings: android.content.SharedPreferences
 
     private lateinit var romManager: RomManager
     private lateinit var saveRepository: SaveRepository
     private lateinit var cheatRepository: CheatRepository
     private lateinit var settingsManager: SettingsManager
-    private var currentGameTitle: String? = null
+    @Volatile private var currentGameTitle: String? = null
+    private var buttonMask = 0
+    private var axisMask = 0
     private val physicalKeyMask = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incomingUri = intent?.data
 
         try {
             // Keep screen on during gameplay
@@ -58,6 +78,8 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
             }
 
+            bindings = getSharedPreferences("controller_bindings", MODE_PRIVATE)
+            (getSystemService(INPUT_SERVICE) as InputManager).registerInputDeviceListener(this, null)
             romManager = RomManager(this)
             saveRepository = SaveRepository(this)
             cheatRepository = CheatRepository(this)
@@ -73,7 +95,7 @@ class MainActivity : ComponentActivity() {
             }
 
             // Check if opened via intent (e.g. user tapped a .gba file in file manager)
-            handleIntent(intent)
+            // Intent loading is performed asynchronously from the composition.
         } catch (t: Throwable) {
             android.util.Log.e("MainActivity", "Error during onCreate setup", t)
         }
@@ -115,6 +137,28 @@ class MainActivity : ComponentActivity() {
                     var currentTitle by remember { mutableStateOf(currentGameTitle ?: "GBA Game") }
                     val recentRoms = remember { mutableStateListOf<RomInfo>().apply { addAll(romManager.getRecentRoms()) } }
                     var settings by remember { mutableStateOf(settingsManager.loadSettings()) }
+                    val scope = rememberCoroutineScope()
+                    var loading by remember { mutableStateOf(false) }
+                    suspend fun open(info: RomInfo) {
+                        loading = true
+                        try {
+                            if (loadGame(info)) {
+                                currentTitle = info.title; isRomLoaded = true
+                                settings = settingsManager.loadSettings()
+                                recentRoms.clear(); recentRoms.addAll(romManager.getRecentRoms())
+                            } else {
+                                isRomLoaded = GbaBridge.nativeIsRomLoaded()
+                                Toast.makeText(this@MainActivity, "Không mở được ROM", Toast.LENGTH_LONG).show()
+                            }
+                        } finally { loading = false }
+                    }
+                    LaunchedEffect(incomingUri) {
+                        incomingUri?.let { uri ->
+                            loading = true
+                            val info = withContext(Dispatchers.IO) { romManager.importRomFromUri(uri) }
+                            if (info != null) open(info) else loading = false
+                        }
+                    }
 
                     // Apply requested screen orientation whenever orientationMode changes
                     LaunchedEffect(settings.orientationMode) {
@@ -129,18 +173,45 @@ class MainActivity : ComponentActivity() {
                     val openRomLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.OpenDocument()
                     ) { uri: Uri? ->
-                        if (uri != null) {
-                            val info = romManager.importRomFromUri(uri)
-                            if (info != null) {
-                                if (loadGame(info)) {
-                                    currentTitle = info.title
-                                    isRomLoaded = true
-                                    recentRoms.clear()
-                                    recentRoms.addAll(romManager.getRecentRoms())
-                                }
-                            } else {
-                                Toast.makeText(this@MainActivity, "Failed to load ROM file", Toast.LENGTH_SHORT).show()
+                        if (uri != null) scope.launch {
+                            loading = true
+                            val info = withContext(Dispatchers.IO) { romManager.importRomFromUri(uri) }
+                            if (info != null) open(info) else {
+                                loading = false
+                                Toast.makeText(this@MainActivity, "Không đọc được ROM", Toast.LENGTH_SHORT).show()
                             }
+                        }
+                    }
+
+                    val bootRomLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                        val id = currentGameTitle
+                        if (uri != null && id != null) scope.launch {
+                            val result = withContext(Dispatchers.IO) { runCatching {
+                                val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                                    val output = java.io.ByteArrayOutputStream()
+                                    val buffer = ByteArray(4096)
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        require(output.size() + count <= 16384) { "Boot ROM quá lớn" }
+                                        output.write(buffer, 0, count)
+                                    }
+                                    output.toByteArray()
+                                } ?: error("Không đọc được file")
+                                require(bytes.size in listOf(256, 2304, 16384)) { "Kích thước boot ROM không hợp lệ" }
+                                val folder = File(filesDir, "bios").apply { mkdirs() }
+                                val temporary = File.createTempFile("boot-", ".bin", folder).apply { writeBytes(bytes) }
+                                if (!GbaBridge.nativeLoadBootRom(temporary.path)) {
+                                    temporary.delete(); error("Boot ROM không phù hợp hệ máy")
+                                }
+                                saveRepository.clearSession(id)
+                                temporary.path
+                            } }
+                            result.onSuccess { path ->
+                                settings = settings.copy(bootRomPath = path)
+                                settingsManager.saveSettings(settings)
+                            }
+                            Toast.makeText(this@MainActivity, result.fold({ "Đã nạp boot ROM và khởi động lại game" }, { it.message }), Toast.LENGTH_LONG).show()
                         }
                     }
 
@@ -148,8 +219,9 @@ class MainActivity : ComponentActivity() {
                     val exportSaveLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
                     ) { uri: Uri? ->
-                        if (uri != null && currentGameTitle != null) {
-                            val ok = saveRepository.exportBatterySaveToUri(currentGameTitle!!, uri)
+                        val title = currentGameTitle
+                        if (uri != null && title != null) scope.launch {
+                            val ok = withContext(Dispatchers.IO) { saveRepository.exportBatterySaveToUri(title, uri) }
                             Toast.makeText(
                                 this@MainActivity,
                                 if (ok) "Save file exported successfully!" else "Failed to export save",
@@ -162,8 +234,9 @@ class MainActivity : ComponentActivity() {
                     val importSaveLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.OpenDocument()
                     ) { uri: Uri? ->
-                        if (uri != null && currentGameTitle != null) {
-                            val ok = saveRepository.importBatterySaveFromUri(currentGameTitle!!, uri)
+                        val title = currentGameTitle
+                        if (uri != null && title != null) scope.launch {
+                            val ok = withContext(Dispatchers.IO) { saveRepository.importBatterySaveFromUri(title, uri) }
                             Toast.makeText(
                                 this@MainActivity,
                                 if (ok) "Save file imported & restored!" else "Failed to import save",
@@ -177,11 +250,11 @@ class MainActivity : ComponentActivity() {
                         contract = ActivityResultContracts.CreateDocument("application/json")
                     ) { uri: Uri? ->
                         val title = currentGameTitle ?: currentTitle
-                        if (uri != null && title.isNotBlank()) {
+                        if (uri != null && title.isNotBlank()) scope.launch {
                             val layoutPortrait = settingsManager.loadLayout(false)
                             val layoutLandscape = settingsManager.loadLayout(true)
                             val cheatsArr = cheatRepository.cheatsToJsonArray(cheatRepository.getCheats(title))
-                            val ok = saveRepository.exportAllDataToJsonUri(title, uri, settings, layoutPortrait, layoutLandscape, cheatsArr)
+                            val ok = withContext(Dispatchers.IO) { saveRepository.exportAllDataToJsonUri(title, uri, settings, layoutPortrait, layoutLandscape, cheatsArr) }
                             Toast.makeText(
                                 this@MainActivity,
                                 if (ok) "✅ Đã xuất dữ liệu JSON thành công!" else "❌ Lỗi xuất file JSON",
@@ -195,8 +268,8 @@ class MainActivity : ComponentActivity() {
                         contract = ActivityResultContracts.OpenDocument()
                     ) { uri: Uri? ->
                         val title = currentGameTitle ?: currentTitle
-                        if (uri != null && title.isNotBlank()) {
-                            val res = saveRepository.importAllDataFromJsonUri(title, uri)
+                        if (uri != null && title.isNotBlank()) scope.launch {
+                            val res = withContext(Dispatchers.IO) { saveRepository.importAllDataFromJsonUri(title, uri) }
                             if (res.success) {
                                 res.newSettings?.let {
                                     settings = it
@@ -224,7 +297,36 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (isRomLoaded) {
+                    if (showControllerBindings) {
+                        AlertDialog(
+                            onDismissRequest = { showControllerBindings = false; pendingBinding = null },
+                            title = { Text("Ánh xạ tay cầm") },
+                            text = {
+                                Column(Modifier.onPreviewKeyEvent { captureBinding(it.nativeKeyEvent) }) {
+                                    Text(if (pendingBinding == null) "Chọn nút, rồi nhấn phím trên tay cầm." else "Đang chờ phím tay cầm…", fontSize = 12.sp)
+                                    listOf("A" to GbaBridge.KEY_A, "B" to GbaBridge.KEY_B,
+                                        "Start" to GbaBridge.KEY_START, "Select" to GbaBridge.KEY_SELECT,
+                                        "L" to GbaBridge.KEY_L, "R" to GbaBridge.KEY_R,
+                                        "Lên" to GbaBridge.KEY_UP, "Xuống" to GbaBridge.KEY_DOWN,
+                                        "Trái" to GbaBridge.KEY_LEFT, "Phải" to GbaBridge.KEY_RIGHT).chunked(2).forEach { row ->
+                                        Row {
+                                            row.forEach { (label, mask) ->
+                                                Button(onClick = { pendingBinding = mask }, modifier = Modifier.weight(1f).padding(2.dp)) { Text(label) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = { TextButton(onClick = { showControllerBindings = false; pendingBinding = null }) { Text("Đóng") } },
+                            dismissButton = { TextButton(onClick = { bindings.edit().clear().apply(); pendingBinding = null }) { Text("Mặc định") } }
+                        )
+                    }
+
+                    if (loading) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.CircularProgressIndicator()
+                        }
+                    } else if (isRomLoaded) {
                         GameScreen(
                             gameTitle = currentTitle,
                             gameId = currentGameTitle ?: currentTitle,
@@ -247,6 +349,12 @@ class MainActivity : ComponentActivity() {
                                 currentGameTitle = null
                                 isRomLoaded = false
                             },
+                            controllerDialogOpen = showControllerBindings,
+                            onConfigureController = {
+                                buttonMask = 0; axisMask = 0; physicalKeyMask.set(0)
+                                showControllerBindings = true
+                            },
+                            onImportBootRom = { bootRomLauncher.launch(arrayOf("*/*")) },
                             onExportBattery = {
                                 exportSaveLauncher.launch("${currentTitle}.sav")
                             },
@@ -266,12 +374,7 @@ class MainActivity : ComponentActivity() {
                             onOpenRomPicker = {
                                 openRomLauncher.launch(arrayOf("*/*"))
                             },
-                            onSelectRecentRom = { info ->
-                                if (loadGame(info)) {
-                                    currentTitle = info.title
-                                    isRomLoaded = true
-                                }
-                            }
+                            onSelectRecentRom = { info -> scope.launch { open(info) } }
                         )
                     }
                 }
@@ -279,39 +382,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadGame(info: RomInfo): Boolean {
-        val file = File(info.filePath)
-        if (!file.exists()) {
-            Toast.makeText(this, "ROM file not found: ${file.name}", Toast.LENGTH_SHORT).show()
-            return false
-        }
-
-        val success = GbaBridge.nativeLoadRomFile(file.absolutePath)
-        if (success) {
+    private suspend fun loadGame(info: RomInfo): Boolean = withContext(Dispatchers.IO) {
+        try {
+            loadingCore = true
+            EmulationRunner.stopCurrent()
+            currentGameTitle = null
+            if (isDestroyed) return@withContext false
+            val file = File(info.filePath)
+            if (!file.exists()) return@withContext false
             val id = info.storageKey
-            // Preserve legacy files; migrate only when the old title maps to a single known ROM.
+            if (!GbaBridge.nativeLoadRomFile(file.absolutePath)) return@withContext false
+            if (isDestroyed) { GbaBridge.nativeUnloadRom(); return@withContext false }
             if (romManager.getRecentRoms().filter { it.title == info.title }.all { it.storageKey == id }) {
                 saveRepository.migrateLegacySaves(info.title, id)
                 cheatRepository.migrateLegacyCheats(info.title, id)
             }
             currentGameTitle = id
             physicalKeyMask.set(0)
+            settingsManager.selectGame(id)
+            val boot = settingsManager.loadSettings().bootRomPath
+            if (boot.isNotBlank() && File(boot).exists()) GbaBridge.nativeLoadBootRom(boot)
             romManager.recordRomPlayed(info.copy(romId = id))
             saveRepository.loadBattery(id)
             cheatRepository.applyActiveCheats(id)
-            Toast.makeText(this, "Loaded: ${info.title}", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, "Error loading ROM with mGBA core", Toast.LENGTH_SHORT).show()
-        }
-        return success
+            true
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Load failed", e)
+            GbaBridge.nativeUnloadRom()
+            currentGameTitle = null
+            false
+        } finally { loadingCore = false }
     }
 
-    private fun handleIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        val info = romManager.importRomFromUri(uri)
-        if (info != null) {
-            loadGame(info)
-        }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingUri = intent.data
     }
 
     private fun hideSystemUI() {
@@ -338,10 +444,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         physicalKeyMask.set(0)
-        if (GbaBridge.isLibraryLoaded) {
-            currentGameTitle?.let { title ->
-                saveRepository.saveBattery(title)
-            }
+        buttonMask = 0; axisMask = 0
+        if (GbaBridge.isLibraryLoaded && !loadingCore) {
             GbaBridge.nativeSetAudioMute(true)
         }
     }
@@ -360,19 +464,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (GbaBridge.isLibraryLoaded) {
-            currentGameTitle?.let { title ->
-                saveRepository.saveBattery(title)
-            }
+        (getSystemService(INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
+        if (GbaBridge.isLibraryLoaded && !loadingCore) {
             GbaBridge.nativeDestroy()
         }
     }
 
     // Physical Bluetooth / USB Gamepad Controller Support
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && captureBinding(event)) return true
         val mask = mapKeycodeToGba(keyCode)
         if (mask != 0) {
-            physicalKeyMask.updateAndGet { it or mask }
+            buttonMask = buttonMask or mask
+            physicalKeyMask.set(buttonMask or axisMask)
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -381,13 +485,48 @@ class MainActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         val mask = mapKeycodeToGba(keyCode)
         if (mask != 0) {
-            physicalKeyMask.updateAndGet { it and mask.inv() }
+            buttonMask = buttonMask and mask.inv()
+            physicalKeyMask.set(buttonMask or axisMask)
             return true
         }
         return super.onKeyUp(keyCode, event)
     }
 
+    private fun captureBinding(event: KeyEvent): Boolean {
+        val target = pendingBinding
+        if (target != null && event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) {
+            bindings.edit().putInt(event.keyCode.toString(), target).apply()
+            pendingBinding = null
+            return true
+        }
+        return false
+    }
+
+    override fun onInputDeviceAdded(deviceId: Int) {}
+    override fun onInputDeviceChanged(deviceId: Int) {}
+    override fun onInputDeviceRemoved(deviceId: Int) {
+        buttonMask = 0; axisMask = 0; physicalKeyMask.set(0)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) {
+            fun axis(code: Int): Float {
+                val value = event.getAxisValue(code)
+                val flat = event.device?.getMotionRange(code, event.source)?.flat ?: 0.2f
+                return if (kotlin.math.abs(value) <= maxOf(flat, 0.2f)) 0f else value
+            }
+            val x = axis(MotionEvent.AXIS_X) + axis(MotionEvent.AXIS_HAT_X)
+            val y = axis(MotionEvent.AXIS_Y) + axis(MotionEvent.AXIS_HAT_Y)
+            axisMask = (if (x < -0.3f) GbaBridge.KEY_LEFT else if (x > 0.3f) GbaBridge.KEY_RIGHT else 0) or
+                (if (y < -0.3f) GbaBridge.KEY_UP else if (y > 0.3f) GbaBridge.KEY_DOWN else 0)
+            physicalKeyMask.set(buttonMask or axisMask)
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
     private fun mapKeycodeToGba(keyCode: Int): Int {
+        if (::bindings.isInitialized && bindings.contains(keyCode.toString())) return bindings.getInt(keyCode.toString(), 0)
         return when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_X -> GbaBridge.KEY_A
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_Z -> GbaBridge.KEY_B

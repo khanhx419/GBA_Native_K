@@ -68,10 +68,23 @@ object GbaBridge {
     external fun nativeLoadRomFile(romPath: String): Boolean
     external fun nativeUnloadRom()
     external fun nativeIsRomLoaded(): Boolean
+    external fun nativeValidateBatterySize(size: Int): Boolean
+    external fun nativeHasBattery(): Boolean
+    external fun nativeClockState(): ByteArray
+    external fun nativeRestoreClock(bytes: ByteArray): Boolean
+    external fun nativeLoadBootRom(path: String): Boolean
+    external fun nativeSensors(x: Int, y: Int, gyro: Int, solar: Int)
+    external fun nativeRumble(): Boolean
+    external fun nativeFramePeriodNs(): Double
+    external fun nativeFrameCounter(): Long
+    external fun nativePlatform(): Int
+    external fun nativeRunFrames(keys: Int, frames: Int, budgetNs: Long): Int
     external fun nativeStepFrame(keyMask: Int)
     external fun nativeGetVideoBuffer(): IntArray
     external fun nativeSaveState(slot: Int, path: String): Boolean
     external fun nativeLoadState(slot: Int, path: String): Boolean
+    external fun nativeStateError(): String
+    external fun nativeStateScreenshot(path: String): IntArray?
     external fun nativeValidateState(bytes: ByteArray): Boolean
     external fun nativeSaveBattery(path: String): Boolean
     external fun nativeLoadBattery(path: String): Boolean
@@ -81,6 +94,7 @@ object GbaBridge {
     external fun nativeReadMemory(address: Int, size: Int): Int
     external fun nativeSnapshotRam(): ByteArray
     external fun nativeSetFastForward(ratio: Float)
+    external fun nativeFastForwardAudio(enabled: Boolean)
     external fun nativeSetAudioMute(muted: Boolean)
     external fun nativeSetAudioVolume(volume: Float)
     external fun nativeReset()

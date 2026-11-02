@@ -17,6 +17,8 @@ public:
     void pause();
     void resume();
     void reset();
+    void disconnected() { mDisconnected.store(true); }
+    void service();
 
     void writeSamples(const int16_t* samples, size_t numFrames);
     void setMuted(bool muted);
@@ -32,10 +34,13 @@ private:
     AudioRing<RING_BUFFER_CAPACITY_FRAMES> mRing;
     std::atomic<bool> mResetRequested{false};
 
+    bool mRecoveryPending = false;
+    int64_t mNextRecoveryNs = 0;
     AAudioStream* mStream = nullptr;
     int mSampleRate = 44100;
     std::atomic<bool> mMuted{false};
     std::atomic<float> mVolume{1.0f};
+    std::atomic<bool> mDisconnected{false};
     std::atomic<bool> mIsRunning{false};
 };
 

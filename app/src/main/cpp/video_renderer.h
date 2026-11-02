@@ -26,6 +26,7 @@ public:
     ~VideoRenderer();
 
     void init();
+    void setSourceSize(unsigned width, unsigned height);
     void setViewport(int width, int height);
     void updateTexture(const uint32_t* pixels);
     void render();
@@ -48,6 +49,7 @@ private:
     GLint mFilterTypeUniform = -1;
     GLint mResolutionUniform = -1;
 
+    unsigned mSourceWidth = 240, mSourceHeight = 160;
     int mScreenWidth = 0;
     int mScreenHeight = 0;
     int mViewportX = 0;

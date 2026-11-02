@@ -28,9 +28,14 @@ static const char* FRAGMENT_SHADER_SRC = R"(
     void main() {
         vec4 color = texture2D(uTexture, vTexCoord);
 
-        if (uFilterType == 2) {
+        if (uFilterType == 4) {
+            float shade = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 ink = vec3(0.059, 0.220, 0.059);
+            vec3 paper = vec3(0.608, 0.737, 0.059);
+            gl_FragColor = vec4(mix(ink, paper, floor(shade * 3.0 + 0.5) / 3.0), 1.0);
+        } else if (uFilterType == 2) {
             // LCD grid emulation
-            vec2 grid = fract(vTexCoord * vec2(240.0, 160.0));
+            vec2 grid = fract(vTexCoord * uResolution);
             float factor = 1.0;
             if (grid.x < 0.1 || grid.y < 0.1) {
                 factor = 0.85;
@@ -38,7 +43,7 @@ static const char* FRAGMENT_SHADER_SRC = R"(
             gl_FragColor = vec4(color.rgb * factor, 1.0);
         } else if (uFilterType == 3) {
             // CRT scanline emulation
-            float scanline = sin(vTexCoord.y * 160.0 * 3.14159265);
+            float scanline = sin(vTexCoord.y * uResolution.y * 3.14159265);
             float factor = 1.0 - 0.20 * (scanline * scanline);
             gl_FragColor = vec4(color.rgb * factor, 1.0);
         } else {
@@ -96,8 +101,8 @@ void VideoRenderer::init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (mFilter == FILTER_BILINEAR) ? GL_LINEAR : GL_NEAREST);
 
     // Initialize 240x160 blank texture with black
-    uint32_t blank[GBA_WIDTH * GBA_HEIGHT] = {0};
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GBA_WIDTH, GBA_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
+    uint32_t blank[256 * 224] = {0};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mSourceWidth, mSourceHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     LOGI("OpenGL ES VideoRenderer initialized successfully");
@@ -137,6 +142,15 @@ void VideoRenderer::initShaders() {
     mResolutionUniform = glGetUniformLocation(mProgram, "uResolution");
 }
 
+void VideoRenderer::setSourceSize(unsigned width, unsigned height) {
+    if (!width || !height || width > 256 || height > 224) return;
+    if (width == mSourceWidth && height == mSourceHeight) return;
+    mSourceWidth = width; mSourceHeight = height;
+    glBindTexture(GL_TEXTURE_2D, mTextureId);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    calculateViewport();
+}
+
 void VideoRenderer::setViewport(int width, int height) {
     mScreenWidth = width;
     mScreenHeight = height;
@@ -173,30 +187,30 @@ void VideoRenderer::calculateViewport() {
             mViewportHeight = mScreenHeight;
         } else {
             // Portrait mode: Fit width with true 3:2 GBA ratio
-            float gbaAspect = 3.0f / 2.0f;
+            float gbaAspect = float(mSourceWidth) / mSourceHeight;
             mViewportWidth = mScreenWidth;
             mViewportHeight = static_cast<int>(mScreenWidth / gbaAspect);
             mViewportX = 0;
             mViewportY = (mScreenHeight - mViewportHeight) / 2;
         }
     } else if (mAspectMode == ASPECT_RATIO_1X) {
-        mViewportWidth = GBA_WIDTH;
-        mViewportHeight = GBA_HEIGHT;
+        mViewportWidth = mSourceWidth;
+        mViewportHeight = mSourceHeight;
         mViewportX = (mScreenWidth - mViewportWidth) / 2;
         mViewportY = (mScreenHeight - mViewportHeight) / 2;
     } else if (mAspectMode == ASPECT_RATIO_2X) {
-        mViewportWidth = GBA_WIDTH * 2;
-        mViewportHeight = GBA_HEIGHT * 2;
+        mViewportWidth = mSourceWidth * 2;
+        mViewportHeight = mSourceHeight * 2;
         mViewportX = (mScreenWidth - mViewportWidth) / 2;
         mViewportY = (mScreenHeight - mViewportHeight) / 2;
     } else if (mAspectMode == ASPECT_RATIO_3X) {
-        mViewportWidth = GBA_WIDTH * 3;
-        mViewportHeight = GBA_HEIGHT * 3;
+        mViewportWidth = mSourceWidth * 3;
+        mViewportHeight = mSourceHeight * 3;
         mViewportX = (mScreenWidth - mViewportWidth) / 2;
         mViewportY = (mScreenHeight - mViewportHeight) / 2;
     } else {
         // ASPECT_RATIO_FIT: 3:2
-        float targetAspect = 3.0f / 2.0f;
+        float targetAspect = float(mSourceWidth) / mSourceHeight;
         float screenAspect = static_cast<float>(mScreenWidth) / static_cast<float>(mScreenHeight);
 
         if (screenAspect > targetAspect) {
@@ -219,7 +233,7 @@ void VideoRenderer::updateTexture(const uint32_t* pixels) {
     if (!pixels || mTextureId == 0) return;
 
     glBindTexture(GL_TEXTURE_2D, mTextureId);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GBA_WIDTH, GBA_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, mSourceWidth, mSourceHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 }
 
 void VideoRenderer::render() {
@@ -256,7 +270,7 @@ void VideoRenderer::render() {
     glUniform1i(mTextureUniform, 0);
 
     glUniform1i(mFilterTypeUniform, static_cast<int>(mFilter));
-    glUniform2f(mResolutionUniform, static_cast<float>(mViewportWidth), static_cast<float>(mViewportHeight));
+    glUniform2f(mResolutionUniform, static_cast<float>(mSourceWidth), static_cast<float>(mSourceHeight));
 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 

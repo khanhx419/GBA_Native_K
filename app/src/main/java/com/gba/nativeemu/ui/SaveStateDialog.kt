@@ -1,6 +1,7 @@
 package com.gba.nativeemu.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +41,7 @@ fun SaveStateDialog(
     onDismiss: () -> Unit
 ) {
     var message by remember { mutableStateOf<String?>(null) }
+    var messageSlot by remember { mutableStateOf<Int?>(null) }
     var isErrorMessage by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableStateOf(0) }
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss dd/MM/yyyy", Locale.getDefault()) }
@@ -73,7 +77,7 @@ fun SaveStateDialog(
                         Text("Khôi phục trước lần sửa / cheat gần nhất", fontSize = 12.sp)
                     }
                 }
-                if (message != null) {
+                if (message != null && messageSlot == null) {
                     Text(
                         message!!,
                         color = if (isErrorMessage) Color(0xFFFF5252) else Color(0xFF00E676),
@@ -85,14 +89,28 @@ fun SaveStateDialog(
                 Text("Các vị trí lưu nhanh (Save Slots)", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
 
                 (1..5).forEach { slot ->
-                    val file = remember(slot, refreshTrigger) { saveRepository.getStateFile(gameName, slot) }
+                    val file = remember(gameName, slot, refreshTrigger) { saveRepository.getStateFile(gameName, slot) }
                     val exists = file.exists() && file.length() > 0
+                    val preview = remember(gameName, slot, refreshTrigger) {
+                        if (exists) saveRepository.statePreview(gameName, slot) else null
+                    }
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E28)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
+                        if (preview != null) {
+                            Image(
+                                bitmap = preview.asImageBitmap(),
+                                contentDescription = "Ảnh lúc lưu Vị trí $slot",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().height(112.dp).padding(top = 8.dp)
+                            )
+                        } else if (exists) {
+                            Text("Chưa có ảnh xem trước", color = Color.Gray, fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 12.dp, top = 8.dp))
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -125,6 +143,7 @@ fun SaveStateDialog(
                             ) {
                                 Button(
                                     onClick = {
+                                        messageSlot = slot
                                         val ok = onSaveState(slot)
                                         refreshTrigger++
                                         if (ok) {
@@ -144,12 +163,13 @@ fun SaveStateDialog(
 
                                 OutlinedButton(
                                     onClick = {
+                                        messageSlot = slot
                                         val ok = onLoadState(slot)
                                         if (ok) {
                                             message = "⚡ Đã tải Vị trí $slot thành công"
                                             isErrorMessage = false
                                         } else {
-                                            message = "❌ Tải Vị trí $slot thất bại"
+                                            message = "Tải Vị trí $slot thất bại: ${saveRepository.lastStateError}"
                                             isErrorMessage = true
                                         }
                                     },
@@ -164,6 +184,7 @@ fun SaveStateDialog(
                                 if (exists) {
                                     IconButton(
                                         onClick = {
+                                            messageSlot = slot
                                             val ok = onDeleteState(slot)
                                             refreshTrigger++
                                             if (ok) {
@@ -185,6 +206,11 @@ fun SaveStateDialog(
                                     }
                                 }
                             }
+                        }
+                        if (messageSlot == slot && message != null) {
+                            Text(message!!, fontSize = 12.sp,
+                                color = if (isErrorMessage) Color(0xFFFF5252) else Color(0xFF81C784),
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp))
                         }
                     }
                 }

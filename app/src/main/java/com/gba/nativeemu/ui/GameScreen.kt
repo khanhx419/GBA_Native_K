@@ -29,6 +29,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.gba.nativeemu.cheat.CheatRepository
 import com.gba.nativeemu.core.GbaBridge
+import com.gba.nativeemu.core.EmulationRunner
+import com.gba.nativeemu.core.CartridgeSensors
+import kotlinx.coroutines.delay
 import com.gba.nativeemu.scanner.MemoryScanner
 import com.gba.nativeemu.storage.CustomLayoutState
 import com.gba.nativeemu.storage.EmulatorSettings
@@ -55,6 +58,9 @@ fun GameScreen(
     onCloseRom: () -> Unit,
     onExportBattery: () -> Unit,
     onImportBattery: () -> Unit,
+    onImportBootRom: () -> Unit,
+    onConfigureController: () -> Unit,
+    controllerDialogOpen: Boolean,
     onExportJson: () -> Unit = {},
     onImportJson: () -> Unit = {}
 ) {
@@ -65,20 +71,13 @@ fun GameScreen(
 
     // Thread-safe / volatile holders for GLRenderer thread
     val fastForwardSpeedRef = remember { AtomicReference(settings.fastForwardSpeed) }
-    val isFastForwardRef = remember { AtomicBoolean(false) }
+    val filterRef = remember { AtomicInteger(settings.videoFilter) }
+    val modalPauseRef = remember { AtomicBoolean(false) }
     val aspectRef = remember { AtomicInteger(settings.aspectMode) }
     val currentKeyMaskRef = remember { AtomicInteger(0) }
 
-    // Keep fastForwardSpeedRef synced when settings change
-    LaunchedEffect(settings.fastForwardSpeed) {
-        fastForwardSpeedRef.set(settings.fastForwardSpeed)
-        if (isFastForwardRef.get()) {
-            GbaBridge.nativeSetFastForward(settings.fastForwardSpeed)
-        }
-    }
-
     var isFastForward by remember { mutableStateOf(false) }
-    var fpsText by remember { mutableStateOf("60 FPS • Mát máy") }
+    var fpsText by remember { mutableStateOf("Đang khởi động…") }
 
     // Layout Customization State
     var isEditingLayout by remember { mutableStateOf(false) }
@@ -106,7 +105,7 @@ fun GameScreen(
             setRenderer(object : GLSurfaceView.Renderer {
                 override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                     GbaBridge.nativeSurfaceCreated()
-                    GbaBridge.nativeSetFilter(GbaBridge.FILTER_NEAREST)
+                    GbaBridge.nativeSetFilter(filterRef.get())
                     GbaBridge.nativeSetAspectRatio(aspectRef.get())
                 }
 
@@ -114,81 +113,61 @@ fun GameScreen(
                     GbaBridge.nativeSurfaceChanged(width, height)
                 }
 
-                private var lastNanoTime = 0L
-                private var accumulatorNs = 0L
-                private val GBA_FRAME_TIME_NS = 16_742_706L // 1,000,000,000 / 59.7275 FPS
-                private var lastFpsTime = System.currentTimeMillis()
-                private var gbaFramesCount = 0
-
                 override fun onDrawFrame(gl: GL10?) {
-                    val now = System.nanoTime()
-                    if (lastNanoTime == 0L) {
-                        lastNanoTime = now
-                    }
-
-                    var deltaNs = now - lastNanoTime
-                    lastNanoTime = now
-
-                    // Prevent spiral of death if app was backgrounded/stalled
-                    if (deltaNs > 150_000_000L) {
-                        deltaNs = 150_000_000L
-                    }
-
-                    val ff = isFastForwardRef.get()
-                    val speed = if (ff) fastForwardSpeedRef.get() else 1.0f
-                    accumulatorNs += (deltaNs * speed).toLong()
-
-                    var rendered = false
-                    var steps = 0
-                    // Scale steps to fast-forward multiplier (e.g. up to 48 steps for 16x)
-                    val maxSteps = if (ff) (speed * 2.5f).toInt().coerceIn(8, 48) else 4
-                    val keyMask = currentKeyMaskRef.get() or physicalKeyMask.get()
-
-                    while (accumulatorNs >= GBA_FRAME_TIME_NS && steps < maxSteps) {
-                        accumulatorNs -= GBA_FRAME_TIME_NS
-                        steps++
-                        if (accumulatorNs < GBA_FRAME_TIME_NS || steps == maxSteps) {
-                            // Last step: render video and feed audio
-                            GbaBridge.nativeRenderFrame(keyMask)
-                            rendered = true
-                            gbaFramesCount++
-                        } else {
-                            // Intermediate step (during fast forward): advance emulation without updating GL texture
-                            GbaBridge.nativeStepFrame(keyMask)
-                            gbaFramesCount++
-                        }
-                    }
-
-                    // Reset accumulator only if it got way too far ahead (scaled to fast-forward speed)
-                    val maxLagNs = if (ff) (GBA_FRAME_TIME_NS * speed * 2.5).toLong().coerceAtLeast(250_000_000L) else (GBA_FRAME_TIME_NS * 3)
-                    if (accumulatorNs > maxLagNs) {
-                        accumulatorNs = 0L
-                    }
-
-                    // On 90Hz/120Hz/144Hz displays when no new GBA frame is due:
-                    // Just redraw existing quad in 0.05ms with 0 GBA emulation CPU load!
-                    if (!rendered) {
-                        GbaBridge.nativeRedrawFrame()
-                    }
-
-                    // Update FPS display once per second
-                    val currentMs = System.currentTimeMillis()
-                    if (currentMs - lastFpsTime >= 1000) {
-                        val fps = gbaFramesCount
-                        gbaFramesCount = 0
-                        lastFpsTime = currentMs
-                        val modeText = if (ff) "FF ${speed.toInt()}x" else "Mát máy"
-                        fpsText = "$fps FPS • $modeText"
-                    }
+                    GbaBridge.nativeRedrawFrame()
                 }
+
             })
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        }
+    }
+
+    val runner = remember(gameId) {
+        EmulationRunner(
+            keys = { currentKeyMaskRef.get() or physicalKeyMask.get() },
+            statistics = { fpsText = it },
+            failure = { message -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() },
+            requestFrame = { glView.requestRender() }
+        )
+    }
+    LaunchedEffect(settings.fastForwardSpeed, isFastForward) {
+        fastForwardSpeedRef.set(settings.fastForwardSpeed)
+        runner.speed = if (isFastForward) settings.fastForwardSpeed else 1f
+    }
+
+    val modalPaused = showSettingsDialog || showSaveStateDialog || showCheatDialog || isEditingLayout || controllerDialogOpen
+    SideEffect { modalPauseRef.set(modalPaused) }
+    LaunchedEffect(modalPaused) {
+        if (modalPaused || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) runner.pause()
+        else runner.resume()
+    }
+
+    val sensors = remember { CartridgeSensors(context) }
+    DisposableEffect(settings.motionSensors, settings.solarLevel, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) sensors.start(settings.motionSensors, settings.solarLevel)
+            if (event == Lifecycle.Event.ON_PAUSE) sensors.close()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); sensors.close() }
+    }
+    LaunchedEffect(settings.cartridgeRumble) {
+        while (true) {
+            sensors.rumble(settings.cartridgeRumble && GbaBridge.nativeRumble() &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+            delay(80)
         }
     }
 
     LaunchedEffect(settings) {
+        GbaBridge.nativeFastForwardAudio(settings.fastForwardAudio)
+        filterRef.set(settings.videoFilter)
         aspectRef.set(settings.aspectMode)
-        glView.queueEvent { GbaBridge.nativeSetAspectRatio(aspectRef.get()) }
+        glView.queueEvent {
+            GbaBridge.nativeSetAspectRatio(aspectRef.get())
+            GbaBridge.nativeSetFilter(filterRef.get())
+        }
+        glView.requestRender()
         GbaBridge.nativeSetAudioVolume(settings.volume)
         GbaBridge.nativeSetAudioMute(settings.isMuted)
         layoutState = settingsManager.loadLayout(isLandscape)
@@ -201,15 +180,20 @@ fun GameScreen(
                 Lifecycle.Event.ON_PAUSE -> {
                     currentKeyMaskRef.set(0)
                     physicalKeyMask.set(0)
+                    runner.pause()
                     glView.onPause()
                 }
-                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    glView.onResume()
+                    if (!modalPauseRef.get()) runner.resume()
+                }
                 else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            runner.close()
             glView.onPause()
         }
     }
@@ -237,6 +221,7 @@ fun GameScreen(
             isEditingLayout = isEditingLayout,
             isFullScreen = settings.aspectMode == GbaBridge.ASPECT_STRETCH || settings.aspectMode == GbaBridge.ASPECT_FULL,
             hideGamepad = settings.hideGamepad,
+            onToggleFastForward = { isFastForward = !isFastForward },
             onToggleFullScreen = {
                 val newAspect = if (settings.aspectMode == GbaBridge.ASPECT_STRETCH || settings.aspectMode == GbaBridge.ASPECT_FULL) {
                     GbaBridge.ASPECT_FIT
@@ -248,7 +233,7 @@ fun GameScreen(
                 val msg = if (newAspect == GbaBridge.ASPECT_STRETCH) {
                     "🖥️ Toàn màn hình (Thu hẹp 2 bên, tránh tai thỏ)"
                 } else {
-                    "📱 Chế độ Tỉ lệ chuẩn (3:2)"
+                    "📱 Tỉ lệ gốc của hệ máy"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             },
@@ -303,21 +288,12 @@ fun GameScreen(
             SettingsDialog(
                 settings = settings,
                 isFastForward = isFastForward,
-                onToggleFastForward = {
-                    val nextFf = !isFastForward
-                    isFastForward = nextFf
-                    isFastForwardRef.set(nextFf)
-                    val currentSpeed = fastForwardSpeedRef.get()
-                    GbaBridge.nativeSetFastForward(if (nextFf) currentSpeed else 1.0f)
-                    val status = if (nextFf) "⚡ Tua nhanh ${currentSpeed.toInt()}x" else "⏳ Tốc độ chuẩn 1.0x"
-                    Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
-                },
+                onToggleFastForward = { isFastForward = !isFastForward },
                 onSettingsChanged = { newSettings ->
                     fastForwardSpeedRef.set(newSettings.fastForwardSpeed)
                     onSettingsChanged(newSettings)
                     GbaBridge.nativeSetAudioVolume(newSettings.volume)
                     GbaBridge.nativeSetAudioMute(newSettings.isMuted)
-                    GbaBridge.nativeSetFastForward(if (isFastForwardRef.get()) newSettings.fastForwardSpeed else 1.0f)
                 },
                 onOpenSaveStates = {
                     showSettingsDialog = false
@@ -325,24 +301,29 @@ fun GameScreen(
                 },
                 onOpenCheats = {
                     showSettingsDialog = false
-                    showCheatDialog = true
+                    if (GbaBridge.nativePlatform() == 0) showCheatDialog = true
+                    else Toast.makeText(context, "Cheat GBA không áp dụng cho GB/GBC", Toast.LENGTH_SHORT).show()
                 },
                 onOpenScanner = {
                     showSettingsDialog = false
-                    showMemoryScannerDialog = true
+                    if (GbaBridge.nativePlatform() == 0) showMemoryScannerDialog = true
+                    else Toast.makeText(context, "Dò RAM hiện chỉ hỗ trợ GBA", Toast.LENGTH_SHORT).show()
                 },
+                onImportBootRom = onImportBootRom,
+                onConfigureController = { showSettingsDialog = false; onConfigureController() },
                 onOpenLayoutEditor = {
                     showSettingsDialog = false
                     isEditingLayout = true
                 },
                 onResetGame = {
+                    saveRepository.clearSession(gameId)
                     GbaBridge.nativeReset()
                     cheatRepository.applyActiveCheats(gameId)
                     onResetGame()
                     Toast.makeText(context, "🔄 Đã khởi động lại game", Toast.LENGTH_SHORT).show()
                 },
                 onCloseRom = {
-                    saveRepository.saveBattery(gameId)
+                    runner.pause()
                     GbaBridge.nativeUnloadRom()
                     onCloseRom()
                 },
@@ -355,13 +336,20 @@ fun GameScreen(
                 gameName = gameId,
                 saveRepository = saveRepository,
                 onSaveState = { slot ->
+                    runner.pause()
                     val ok = saveRepository.saveState(gameId, slot)
                     Toast.makeText(context, if (ok) "💾 Đã lưu Slot $slot" else "❌ Lỗi lưu", Toast.LENGTH_SHORT).show()
                     ok
                 },
                 onLoadState = { slot ->
+                    runner.pause()
                     val ok = saveRepository.loadState(gameId, slot)
-                    Toast.makeText(context, if (ok) "⚡ Đã tải Slot $slot" else "❌ Lỗi tải", Toast.LENGTH_SHORT).show()
+                    if (ok) {
+                        currentKeyMaskRef.set(0)
+                        physicalKeyMask.set(0)
+                        glView.requestRender()
+                        showSaveStateDialog = false
+                    }
                     ok
                 },
                 onDeleteState = { slot ->
@@ -374,8 +362,15 @@ fun GameScreen(
                 onExportJson = onExportJson,
                 onImportJson = onImportJson,
                 onRestoreCheatCheckpoint = {
+                    runner.pause()
                     cheatRepository.disableAll(gameId)
                     val ok = saveRepository.restoreCheatCheckpoint(gameId)
+                    if (ok) {
+                        currentKeyMaskRef.set(0)
+                        physicalKeyMask.set(0)
+                        glView.requestRender()
+                        showSaveStateDialog = false
+                    }
                     Toast.makeText(context, if (ok) "Đã khôi phục trước lần sửa/cheat và tắt mọi cheat" else "Không khôi phục được", Toast.LENGTH_LONG).show()
                 },
                 onDismiss = { showSaveStateDialog = false }

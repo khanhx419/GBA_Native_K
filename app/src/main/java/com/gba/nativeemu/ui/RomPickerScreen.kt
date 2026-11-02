@@ -12,6 +12,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import com.gba.nativeemu.storage.SaveRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +35,7 @@ fun RomPickerScreen(
     onOpenRomPicker: () -> Unit,
     onSelectRecentRom: (RomInfo) -> Unit
 ) {
+    val repository = SaveRepository(LocalContext.current)
     val dateFormat = SimpleDateFormat("HH:mm - dd/MM/yyyy", Locale.getDefault())
 
     Column(
@@ -63,7 +69,7 @@ fun RomPickerScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        "GBA NATIVE",
+                        "GAME BOY NATIVE",
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 24.sp,
@@ -72,7 +78,7 @@ fun RomPickerScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "Core mGBA Native C++ • 60 FPS Pacer (Mát máy) • AAudio Low Latency",
+                    "Game Boy • Game Boy Color • Game Boy Advance",
                     color = Color(0xDDFFFFFF),
                     fontSize = 11.5.sp
                 )
@@ -92,7 +98,7 @@ fun RomPickerScreen(
         ) {
             Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(24.dp))
             Spacer(modifier = Modifier.width(10.dp))
-            Text("MỞ ROM GBA (.gba)", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("MỞ GAME (.gb / .gbc / .gba)", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -142,7 +148,7 @@ fun RomPickerScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Nhấn nút bên trên để chọn file .gba và bắt đầu chơi",
+                        "Nhấn nút bên trên để chọn file .gb, .gbc hoặc .gba và bắt đầu chơi",
                         color = Color(0xFF555566),
                         fontSize = 12.sp
                     )
@@ -156,6 +162,10 @@ fun RomPickerScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(recentRoms) { rom ->
+                    val thumbnail = remember(rom.filePath, rom.lastPlayed) {
+                        val id = rom.romId.ifBlank { return@remember null }
+                        android.graphics.BitmapFactory.decodeFile(repository.thumbnailFile(id).path)?.asImageBitmap()
+                    }
                     val sizeMb = String.format(Locale.US, "%.1f MB", rom.fileSize / (1024.0 * 1024.0))
                     val dateStr = dateFormat.format(Date(rom.lastPlayed))
 
@@ -180,7 +190,7 @@ fun RomPickerScreen(
                                     .background(Color(0xFF2C2C3E)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
+                                if (thumbnail != null) Image(thumbnail, null, Modifier.fillMaxSize()) else Icon(
                                     Icons.Default.PlayArrow,
                                     contentDescription = null,
                                     tint = Color(0xFF00E5FF),

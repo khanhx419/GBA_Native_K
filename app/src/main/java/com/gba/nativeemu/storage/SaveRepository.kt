@@ -16,6 +16,8 @@ import java.util.Date
 import java.util.Locale
 
 class SaveRepository(private val context: Context) {
+    var lastStateError: String = ""
+        private set
     companion object {
         private const val TAG = "SaveRepository"
     }
@@ -34,21 +36,30 @@ class SaveRepository(private val context: Context) {
         return File(statesDir, "${sanitized}_slot_${slot}.ss")
     }
 
+    @Synchronized
     fun saveBattery(gameName: String): Boolean {
         val file = getBatterySaveFile(gameName)
         val success = GbaBridge.nativeSaveBattery(file.absolutePath)
+        if (success) {
+            val clock = GbaBridge.nativeClockState()
+            if (clock.isNotEmpty()) atomicWrite(File(savesDir, "${sanitizeFileName(gameName)}.rtc"), clock)
+        }
         Log.i(TAG, "saveBattery $gameName: $success (${file.length()} bytes)")
         return success
     }
 
+    @Synchronized
     fun loadBattery(gameName: String): Boolean {
         val file = getBatterySaveFile(gameName)
         if (!file.exists()) return false
         val success = GbaBridge.nativeLoadBattery(file.absolutePath)
+        val clock = File(savesDir, "${sanitizeFileName(gameName)}.rtc")
+        if (success && clock.exists() && clock.length() == 24L) GbaBridge.nativeRestoreClock(clock.readBytes())
         Log.i(TAG, "loadBattery $gameName: $success")
         return success
     }
 
+    @Synchronized
     fun saveState(gameName: String, slot: Int): Boolean {
         val file = getStateFile(gameName, slot)
         val success = GbaBridge.nativeSaveState(slot, file.absolutePath)
@@ -56,16 +67,59 @@ class SaveRepository(private val context: Context) {
         return success && file.exists() && file.length() > 0
     }
 
+    @Synchronized
     fun loadState(gameName: String, slot: Int): Boolean {
+        lastStateError = ""
         val file = getStateFile(gameName, slot)
         if (!file.exists() || file.length() == 0L) {
+            lastStateError = "Slot $slot trống hoặc tệp state đã bị mất."
             Log.w(TAG, "loadState slot $slot failed: file not found or corrupted (${file.length()} bytes)")
             return false
         }
         val success = GbaBridge.nativeLoadState(slot, file.absolutePath)
+        if (!success) lastStateError = GbaBridge.nativeStateError().ifBlank { "Không khôi phục được state." }
         Log.i(TAG, "loadState slot $slot for $gameName: success=$success")
         return success
     }
+
+    @Synchronized
+    fun statePreview(gameName: String, slot: Int): android.graphics.Bitmap? {
+        val image = GbaBridge.nativeStateScreenshot(getStateFile(gameName, slot).absolutePath) ?: return null
+        if (image.size < 2) return null
+        val width = image[0]
+        val height = image[1]
+        if (width !in 1..256 || height !in 1..224 || image.size != width * height + 2) return null
+        val colors = IntArray(width * height) { i ->
+            val color = image[i + 2]
+            0xFF000000.toInt() or ((color and 255) shl 16) or (color and 0xFF00) or ((color ushr 16) and 255)
+        }
+        return android.graphics.Bitmap.createBitmap(colors, width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
+    fun sessionFile(gameName: String) = File(statesDir, "${sanitizeFileName(gameName)}_session.ss")
+    fun thumbnailFile(gameName: String) = File(statesDir, "${sanitizeFileName(gameName)}_screen.png")
+    @Synchronized
+    fun saveSession(gameName: String): Boolean {
+        val ok = GbaBridge.nativeSaveState(0, sessionFile(gameName).absolutePath)
+        if (ok) runCatching {
+            val pixels = GbaBridge.nativeGetVideoBuffer()
+            val width = if (GbaBridge.nativePlatform() == 0) 240 else if (pixels.size == 256 * 224) 256 else 160
+            val argb = IntArray(pixels.size) { i ->
+                val color = pixels[i]
+                0xFF000000.toInt() or ((color and 255) shl 16) or (color and 0xFF00) or ((color ushr 16) and 255)
+            }
+            val bitmap = android.graphics.Bitmap.createBitmap(argb, width, argb.size / width, android.graphics.Bitmap.Config.ARGB_8888)
+            val bytes = java.io.ByteArrayOutputStream()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes)
+            atomicWrite(thumbnailFile(gameName), bytes.toByteArray())
+            bitmap.recycle()
+        }
+        return ok
+    }
+    @Synchronized
+    fun resumeSession(gameName: String): Boolean = sessionFile(gameName).exists() &&
+        GbaBridge.nativeLoadState(0, sessionFile(gameName).absolutePath)
+    fun clearSession(gameName: String) { sessionFile(gameName).delete() }
 
     private fun recoveryFile(gameName: String) = File(statesDir, "${sanitizeFileName(gameName)}_before_cheat.ss")
 
@@ -89,6 +143,7 @@ class SaveRepository(private val context: Context) {
         return success
     }
 
+    @Synchronized
     fun exportAllDataToJsonUri(
         gameName: String,
         destUri: Uri,
@@ -103,8 +158,10 @@ class SaveRepository(private val context: Context) {
 
             val root = JSONObject()
             root.put("app", "GBA_Native_K")
-            root.put("version", "2.0")
-            root.put("schemaVersion", 2)
+            root.put("version", "2.1.2")
+            root.put("schemaVersion", 3)
+            val clock = GbaBridge.nativeClockState()
+            if (clock.isNotEmpty()) root.put("cartridgeClockBase64", Base64.encodeToString(clock, Base64.NO_WRAP))
             root.put("romId", gameName)
             root.put("gameTitle", gameName)
             root.put("romTitle", gameName) // For compatibility with companion web app
@@ -114,6 +171,11 @@ class SaveRepository(private val context: Context) {
             val settingsObj = JSONObject().apply {
                 put("aspectMode", settings.aspectMode)
                 put("fastForwardSpeed", settings.fastForwardSpeed.toDouble())
+                put("fastForwardAudio", settings.fastForwardAudio)
+                put("motionSensors", settings.motionSensors)
+                put("solarLevel", settings.solarLevel)
+                put("cartridgeRumble", settings.cartridgeRumble)
+                put("videoFilter", settings.videoFilter)
                 put("volume", settings.volume.toDouble())
                 put("isMuted", settings.isMuted)
                 put("gamepadOpacity", settings.gamepadOpacity.toDouble())
@@ -166,13 +228,13 @@ class SaveRepository(private val context: Context) {
                         put("sizeBytes", sf.length())
                         put("lastModified", sf.lastModified())
                         put("dataBase64", b64)
-                        put("stateBase64", b64) // For companion app compatibility
                     }
                     statesArr.put(sObj)
                 }
             }
             root.put("saveStates", statesArr)
-            root.put("states", statesArr) // For companion app compatibility
+            // Import still accepts legacy aliases. Export each binary only once:
+            // five states with screenshots otherwise exceed the import size limit.
 
             if (cheatsJsonArray != null) {
                 root.put("cheats", cheatsJsonArray)
@@ -202,6 +264,7 @@ class SaveRepository(private val context: Context) {
         val errorMessage: String? = null
     )
 
+    @Synchronized
     fun importAllDataFromJsonUri(gameName: String, sourceUri: Uri): JsonImportResult {
         return try {
             val rawJson = context.contentResolver.openInputStream(sourceUri)?.use { input ->
@@ -227,6 +290,11 @@ class SaveRepository(private val context: Context) {
                 if (sObj != null) {
                     importedSettings = EmulatorSettings(
                         aspectMode = sObj.optInt("aspectMode", GbaBridge.ASPECT_FIT),
+                        motionSensors = sObj.optBoolean("motionSensors", false),
+                        solarLevel = sObj.optInt("solarLevel", 0),
+                        cartridgeRumble = sObj.optBoolean("cartridgeRumble", true),
+                        videoFilter = sObj.optInt("videoFilter", 0),
+                        fastForwardAudio = sObj.optBoolean("fastForwardAudio", false),
                         fastForwardSpeed = sObj.optDouble("fastForwardSpeed", 2.0).toFloat(),
                         volume = sObj.optDouble("volume", 1.0).toFloat(),
                         isMuted = sObj.optBoolean("isMuted", false),
@@ -267,8 +335,17 @@ class SaveRepository(private val context: Context) {
             val b64 = root.optString("batterySaveBase64", "").trim()
             if (b64.isNotEmpty() && b64 != "null") {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
-                require(BackupRules.validBatterySize(bytes.size)) { "Kích thước battery save không hợp lệ." }
+                require(GbaBridge.nativeValidateBatterySize(bytes.size)) { "Kích thước battery save không hợp lệ." }
                 pendingFiles[getBatterySaveFile(gameName)] = bytes
+            }
+            if (pendingFiles.containsKey(getBatterySaveFile(gameName)) && !root.has("cartridgeClockBase64")) {
+                pendingFiles[File(savesDir, "${sanitizeFileName(gameName)}.rtc")] = ByteArray(0)
+            }
+            val clockBase64 = root.optString("cartridgeClockBase64", "")
+            if (clockBase64.isNotBlank()) {
+                val clock = Base64.decode(clockBase64, Base64.DEFAULT)
+                require(GbaBridge.nativePlatform() == 0 && clock.size == 24 && String(clock, 0, 4, Charsets.US_ASCII) == "GBRT" && clock[4].toInt() == 1) { "Dữ liệu RTC không hợp lệ" }
+                pendingFiles[File(savesDir, "${sanitizeFileName(gameName)}.rtc")] = clock
             }
             val statesArr = root.optJSONArray("saveStates") ?: root.optJSONArray("states")
             if (statesArr != null) {
@@ -329,6 +406,7 @@ class SaveRepository(private val context: Context) {
                 }
                 if (pendingFiles.containsKey(getBatterySaveFile(gameName))) {
                     check(loadBattery(gameName)) { "Core không khôi phục được battery save." }
+                    clearSession(gameName)
                     batteryRestored = true
                 }
             } catch (e: Exception) {
@@ -352,6 +430,7 @@ class SaveRepository(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun exportBatterySaveToUri(gameName: String, destUri: Uri): Boolean {
         val source = getBatterySaveFile(gameName)
         if (!saveBattery(gameName) || !source.exists()) return false
@@ -368,17 +447,19 @@ class SaveRepository(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun importBatterySaveFromUri(gameName: String, sourceUri: Uri): Boolean {
         val dest = getBatterySaveFile(gameName)
         return try {
             val bytes = context.contentResolver.openInputStream(sourceUri)?.use {
-                it.readBytesLimited(131072)
+                it.readBytesLimited(if (GbaBridge.nativePlatform() == 1) 1048576 else 131072)
             } ?: return false
-            require(BackupRules.validBatterySize(bytes.size)) { "Kích thước .sav không hợp lệ." }
+            require(GbaBridge.nativeValidateBatterySize(bytes.size)) { "Kích thước .sav không hợp lệ." }
             val previous = if (dest.exists()) dest.readBytes() else null
             previous?.let { atomicWrite(File(dest.path + ".previous"), it) }
             atomicWrite(dest, bytes)
-            if (loadBattery(gameName)) true else {
+            File(savesDir, "${sanitizeFileName(gameName)}.rtc").delete()
+            if (loadBattery(gameName)) { clearSession(gameName); true } else {
                 if (previous == null) dest.delete() else atomicWrite(dest, previous)
                 false
             }

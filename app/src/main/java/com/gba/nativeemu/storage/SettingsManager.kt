@@ -56,6 +56,12 @@ data class EmulatorSettings(
     val isMuted: Boolean = false,
     val gamepadOpacity: Float = 0.85f,
     val orientationMode: Int = ORIENTATION_AUTO,
+    val bootRomPath: String = "",
+    val motionSensors: Boolean = false,
+    val solarLevel: Int = 0,
+    val cartridgeRumble: Boolean = true,
+    val videoFilter: Int = 0,
+    val fastForwardAudio: Boolean = false,
     val hideGamepad: Boolean = false,
     val movementMode: Int = MOVEMENT_DPAD
 ) {
@@ -71,7 +77,24 @@ data class EmulatorSettings(
 }
 
 class SettingsManager(context: Context) {
-    private val prefs: SharedPreferences = context.getSharedPreferences("gba_native_settings", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private var prefs: SharedPreferences = appContext.getSharedPreferences("gba_native_settings", Context.MODE_PRIVATE)
+    fun selectGame(id: String?) {
+        val defaults = appContext.getSharedPreferences("gba_native_settings", Context.MODE_PRIVATE)
+        prefs = if (id == null) defaults else appContext.getSharedPreferences("game_settings_$id", Context.MODE_PRIVATE)
+        if (id != null && !prefs.contains("initialized")) {
+            val editor = prefs.edit()
+            defaults.all.forEach { (key, value) ->
+                when (value) {
+                    is Int -> editor.putInt(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    is String -> editor.putString(key, value)
+                }
+            }
+            editor.putBoolean("initialized", true).apply()
+        }
+    }
 
     companion object {
         private const val KEY_ASPECT = "setting_aspect_mode"
@@ -92,6 +115,12 @@ class SettingsManager(context: Context) {
             isMuted = prefs.getBoolean(KEY_MUTED, false),
             gamepadOpacity = prefs.getFloat(KEY_OPACITY, 0.85f),
             orientationMode = prefs.getInt(KEY_ORIENTATION, EmulatorSettings.ORIENTATION_AUTO),
+            bootRomPath = prefs.getString("boot_rom", "") ?: "",
+            motionSensors = prefs.getBoolean("motion_sensors", false),
+            solarLevel = prefs.getInt("solar_level", 0),
+            cartridgeRumble = prefs.getBoolean("cart_rumble", true),
+            videoFilter = prefs.getInt("video_filter", 0),
+            fastForwardAudio = prefs.getBoolean("ff_audio", false),
             hideGamepad = prefs.getBoolean(KEY_HIDE_GAMEPAD, false),
             movementMode = prefs.getInt(KEY_MOVEMENT_MODE, EmulatorSettings.MOVEMENT_DPAD)
         ).validated()
@@ -105,6 +134,12 @@ class SettingsManager(context: Context) {
             .putBoolean(KEY_MUTED, settings.isMuted)
             .putFloat(KEY_OPACITY, settings.gamepadOpacity)
             .putInt(KEY_ORIENTATION, settings.orientationMode)
+            .putString("boot_rom", settings.bootRomPath)
+            .putBoolean("motion_sensors", settings.motionSensors)
+            .putInt("solar_level", settings.solarLevel)
+            .putBoolean("cart_rumble", settings.cartridgeRumble)
+            .putInt("video_filter", settings.videoFilter)
+            .putBoolean("ff_audio", settings.fastForwardAudio)
             .putBoolean(KEY_HIDE_GAMEPAD, settings.hideGamepad)
             .putInt(KEY_MOVEMENT_MODE, settings.movementMode)
             .apply()

@@ -1,6 +1,7 @@
 #include "audio_engine.h"
 #include <cstring>
 #include <algorithm>
+#include <chrono>
 #include <android/log.h>
 
 #define LOG_TAG "GbaAudioEngine"
@@ -47,6 +48,10 @@ bool AudioEngine::start(int sampleRate) {
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setSampleRate(builder, mSampleRate);
     AAudioStreamBuilder_setDataCallback(builder, aaudioCallback, this);
+    AAudioStreamBuilder_setErrorCallback(builder, [](AAudioStream*, void* data, aaudio_result_t) {
+        // The callback must not close its own stream. The emulation worker recovers it.
+        static_cast<AudioEngine*>(data)->disconnected();
+    }, this);
 
     result = AAudioStreamBuilder_openStream(builder, &mStream);
     AAudioStreamBuilder_delete(builder);
@@ -71,6 +76,7 @@ bool AudioEngine::start(int sampleRate) {
 }
 
 void AudioEngine::stop() {
+    mRecoveryPending = false;
     mIsRunning.store(false);
     if (mStream) {
         AAudioStream_requestStop(mStream);
@@ -88,6 +94,19 @@ void AudioEngine::pause() {
 void AudioEngine::resume() {
     if (mStream && mIsRunning.load()) {
         AAudioStream_requestStart(mStream);
+    }
+}
+
+void AudioEngine::service() {
+    if (mDisconnected.exchange(false)) mRecoveryPending = true;
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (mRecoveryPending && now >= mNextRecoveryNs) {
+        // A route can remain unavailable briefly after disconnect. Keep trying
+        // without opening streams repeatedly or using the realtime callback.
+        const bool recovered = start(mSampleRate);
+        mRecoveryPending = !recovered;
+        mNextRecoveryNs = now + 1000000000LL;
     }
 }
 

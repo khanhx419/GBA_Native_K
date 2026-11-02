@@ -57,6 +57,7 @@ fun VirtualGamepad(
     movementMode: Int = EmulatorSettings.MOVEMENT_DPAD,
     isFullScreen: Boolean = false,
     hideGamepad: Boolean = false,
+    onToggleFastForward: () -> Unit = {},
     onToggleFullScreen: () -> Unit = {},
     onSelectElement: (String) -> Unit = {},
     onMoveElement: (String, Float, Float) -> Unit = { _, _, _ -> },
@@ -137,6 +138,7 @@ fun VirtualGamepad(
                     )
                     Text(
                         text = fpsText,
+                        modifier = Modifier.clickable(onClick = onToggleFastForward),
                         color = if (isFastForward) Color(0xFFFFB74D) else Color(0xFF00E676),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -426,6 +428,7 @@ fun VirtualGamepad(
                     )
                     Text(
                         text = fpsText,
+                        modifier = Modifier.clickable(onClick = onToggleFastForward),
                         color = if (isFastForward) Color(0xFFFFB74D) else Color(0xFF00E676),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold

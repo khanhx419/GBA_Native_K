@@ -16,7 +16,8 @@ data class RomInfo(
     val filePath: String,
     val fileSize: Long,
     val lastPlayed: Long,
-    val romId: String = ""
+    val romId: String = "",
+    val system: String = "GBA"
 ) {
     val storageKey: String by lazy { romId.ifBlank { RomManager.hashRom(File(filePath)) } }
 }
@@ -59,7 +60,8 @@ class RomManager(private val context: Context) {
                             filePath = path,
                             fileSize = file.length(),
                             lastPlayed = obj.getLong("lastPlayed"),
-                            romId = obj.optString("romId", "")
+                            romId = obj.optString("romId", ""),
+                            system = obj.optString("system", "GBA")
                         )
                     )
                 }
@@ -81,6 +83,7 @@ class RomManager(private val context: Context) {
                 put("path", item.filePath)
                 put("lastPlayed", item.lastPlayed)
                 put("romId", item.storageKey)
+                put("system", item.system)
             }
             arr.put(obj)
         }
@@ -103,6 +106,17 @@ class RomManager(private val context: Context) {
         } catch (e: Exception) {
             file.nameWithoutExtension
         }
+    }
+
+    private fun cartridgeMetadata(file: File, fallback: String): Pair<String, String> {
+        val header = ByteArray(0x150)
+        file.inputStream().use { it.read(header) }
+        val gba = header[3].toInt() and 255 == 0xEA && header[0xB2].toInt() and 255 == 0x96
+        val system = if (gba) "GBA" else if (header[0x143].toInt() and 0x80 != 0) "GBC" else "GB"
+        val title = if (gba) extractGbaTitle(file) else
+            String(header, 0x134, if (system == "GBC") 11 else 16, Charsets.US_ASCII)
+                .takeWhile { it.code in 32..126 }.trim()
+        return system to title.ifBlank { fallback }
     }
 
     fun importRomFromUri(uri: Uri): RomInfo? {
@@ -131,10 +145,10 @@ class RomManager(private val context: Context) {
                 } }
                 require(temporary.length() >= 0xC0) { "ROM quá ngắn." }
                 val id = hashRom(temporary)
-                val destFile = File(romsDir, "$id.gba")
-                val title = extractGbaTitle(temporary).let { if (it == temporary.nameWithoutExtension) File(fileName).nameWithoutExtension else it }
+                val (system, title) = cartridgeMetadata(temporary, File(fileName).nameWithoutExtension)
+                val destFile = File(romsDir, "$id.${system.lowercase()}")
                 if (!destFile.exists()) check(temporary.renameTo(destFile))
-                RomInfo(title, destFile.absolutePath, destFile.length(), System.currentTimeMillis(), id)
+                RomInfo(title, destFile.absolutePath, destFile.length(), System.currentTimeMillis(), id, system)
             } finally { temporary.delete() }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to import ROM from URI", e)

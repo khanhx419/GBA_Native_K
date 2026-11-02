@@ -26,6 +26,8 @@ fun SettingsDialog(
     onOpenSaveStates: () -> Unit,
     onOpenCheats: () -> Unit,
     onOpenScanner: () -> Unit = {},
+    onImportBootRom: () -> Unit = {},
+    onConfigureController: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit,
     onResetGame: () -> Unit,
     onCloseRom: () -> Unit,
@@ -181,7 +183,7 @@ fun SettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val aspects = listOf(
-                        "Gốc 3:2" to GbaBridge.ASPECT_FIT,
+                        "Tỉ lệ gốc" to GbaBridge.ASPECT_FIT,
                         "Thu hẹp 2 bên" to GbaBridge.ASPECT_STRETCH,
                         "Tràn 100%" to GbaBridge.ASPECT_FULL,
                         "1x" to GbaBridge.ASPECT_1X,
@@ -206,7 +208,7 @@ fun SettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tua nhanh (${speed.toInt()}x)", style = MaterialTheme.typography.titleSmall, color = Color(0xFFFF9100))
+                    Text("Tua nhanh (${if (speed == 0f) "MAX" else "${speed}x"})", style = MaterialTheme.typography.titleSmall, color = Color(0xFFFF9100))
                     Switch(
                         checked = isFastForward,
                         onCheckedChange = { onToggleFastForward() }
@@ -216,19 +218,51 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(1.5f, 2.0f, 3.0f, 4.0f, 8.0f).forEach { s ->
+                    listOf(1.5f, 2.0f, 4.0f, 8.0f, 0f).forEach { s ->
                         FilterChip(
                             selected = speed == s,
                             onClick = {
                                 speed = s
                                 onSettingsChanged(settings.copy(fastForwardSpeed = s))
                             },
-                            label = { Text("${s}x", fontSize = 11.sp) },
+                            label = { Text(if (s == 0f) "MAX" else "${s}x", fontSize = 11.sp) },
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tiếng khi tua (cao độ tăng, MAX tắt tiếng)", fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = settings.fastForwardAudio,
+                        onCheckedChange = { onSettingsChanged(settings.copy(fastForwardAudio = it)) })
+                }
+                Text("Màn hình", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    listOf("Pixel", "Mượt", "LCD", "CRT", "GB xanh").forEachIndexed { index, title ->
+                        FilterChip(selected = settings.videoFilter == index,
+                            onClick = { onSettingsChanged(settings.copy(videoFilter = index)) }, label = { Text(title, fontSize = 10.sp) })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Cảm biến nghiêng / xoay điện thoại", fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(settings.motionSensors, { onSettingsChanged(settings.copy(motionSensors = it)) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Rung cartridge", fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(settings.cartridgeRumble, { onSettingsChanged(settings.copy(cartridgeRumble = it)) })
+                }
+                Text("Ánh sáng Boktai: ${settings.solarLevel}/9", fontSize = 12.sp)
+                Slider(value = settings.solarLevel.toFloat(), valueRange = 0f..9f, steps = 8,
+                    onValueChange = { onSettingsChanged(settings.copy(solarLevel = it.toInt())) })
+                OutlinedButton(onClick = onImportBootRom, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (settings.bootRomPath.isBlank()) "Nạp boot ROM / BIOS" else "Thay boot ROM / BIOS", fontSize = 12.sp)
+                }
+                if (settings.bootRomPath.isNotBlank()) {
+                    TextButton(onClick = { onSettingsChanged(settings.copy(bootRomPath = "")) }) {
+                        Text("Dùng boot mặc định từ lần mở game tiếp theo", fontSize = 11.sp)
+                    }
+                }
+                OutlinedButton(onClick = onConfigureController, modifier = Modifier.fillMaxWidth()) { Text("Ánh xạ tay cầm Bluetooth / USB") }
                 // --- ÂM LƯỢNG ---
                 Text("Âm lượng: ${(vol * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
                 Slider(

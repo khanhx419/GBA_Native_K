@@ -1,81 +1,66 @@
-# GBA NATIVE FOR ANDROID (mGBA Core + NDK C++ + Jetpack Compose)
+# Game Boy Native K — 2.1.2
 
-Dự án trình giả lập Game Boy Advance thuần Native cho Android được xây dựng hoàn toàn từ con số 0 theo tài liệu kiến trúc [KE_HOACH_NATIVE_NDK_GBA.md](file:///C:/Users/Admin/Desktop/code/myself/GBA_K_2/KE_HOACH_NATIVE_NDK_GBA.md).
+Trình giả lập Android dùng mGBA C/C++, AAudio và Jetpack Compose, hỗ trợ ROM **GBA, GB và GBC**. Android 8.0 trở lên; APK gồm arm64-v8a, armeabi-v7a và x86_64.
 
----
+## Chơi game
 
-## ⚡ Điểm nổi bật & Cải tiến so với bản Web/Capacitor
+- Chọn `.gba`, `.gb` hoặc `.gbc`. Ứng dụng nhận diện bằng nội dung ROM; định danh save/cheat bằng SHA-256.
+- Thư viện hiển thị tên và hệ máy. Mở game sẽ nạp battery save đã lưu thủ công; không tự tiếp tục phiên cũ.
+- Kích thước/tỉ lệ gốc lấy từ core (GBA 240×160, GB/GBC 160×144). Có Pixel, Bilinear, LCD, CRT và bảng màu GB xanh.
+- Cấu hình màn hình, tốc độ, âm lượng, bố cục và cảm biến được lưu riêng từng ROM. Game mới kế thừa cấu hình mặc định cũ.
+- Tay cầm hỗ trợ phím, analog và hat, có vùng chết và ánh xạ nút trong menu. Tháo tay cầm sẽ xoá trạng thái phím đang giữ.
 
-1. **Hiệu năng Native tối thượng:**
-   - Sử dụng lõi **mGBA C/C++** chính thức biên dịch Clang `-O3 -flto` cho kiến trúc `arm64-v8a`, `armeabi-v7a`, `x86_64`.
-   - Khóa cứng **60 FPS** với mức tiêu thụ CPU chỉ **~2% - 4%**, máy hoàn toàn mát lạnh.
-   - Tương thích 100% với các ROM Hack nặng nhất như **Pokémon Radical Red 4.1**, **Emerald Rogue**, **Unbound**.
-2. **Âm thanh độ trễ thấp cực hạn (Google Oboe):**
-   - Tích hợp thư viện **Oboe (AAudio / OpenSL ES)** của Google.
-   - Luồng âm thanh stereo 44.1kHz buffer ring không khóa, độ trễ âm thanh **< 5ms**, loại bỏ 100% hiện tượng giật cục hay nổ tiếng.
-3. **Pipeline đồ họa OpenGL ES 2.0 / 3.0:**
-   - Texture blit quad trực tiếp từ bộ đệm mGBA 240x160 RGBA8888.
-   - Hỗ trợ Shader mượt mà thời gian thực:
-     * **Pixel:** Điểm ảnh sắc nét chuẩn Retro.
-     * **Smooth:** Bilinear mượt mà.
-     * **LCD Grid:** Giả lập lưới điểm ảnh màn hình GBA gốc.
-     * **CRT Scanlines:** Giả lập đường quét màn hình CRT cổ điển.
-   - Tùy chọn tỉ lệ màn hình: **3:2 Fit**, **Stretch**, **1x**, **2x**.
-4. **Tay cầm cảm ứng đa điểm (Jetpack Compose Multi-Touch):**
-   - D-Pad đĩa tròn 8 hướng mượt mà, tính góc radian chính xác, hỗ trợ chạy chéo.
-   - Nút A, B, Combo A+B, Turbo fire.
-   - Nút vai L / R tiện lợi.
-   - Haptic Feedback (rung phản hồi xúc giác) trên từng lần bấm.
-   - Hỗ trợ tay cầm vật lý Bluetooth / USB (Xbox, PS4/PS5, 8BitDo...).
-5. **Quản lý Save & Cheat toàn diện:**
-   - Tự động nạp/lưu file pin cartridge `.sav` tương thích 100% với PC và My Boy!.
-   - Quick Save & Quick Load 5 slot trạng thái (Save State).
-   - Xuất / Nhập file `.sav` vào bộ nhớ máy dễ dàng.
-   - Cheat: CodeBreaker / Raw RAM, GameShark và Action Replay v3 với kiểm tra địa chỉ sau giải mã; chỉ nhận ghi trực tiếp EWRAM.
+## xSpeed
 
----
+Giả lập chạy trên worker riêng; GL chỉ hiển thị ảnh mới nhất. Vòng chạy có ngân sách thời gian cho mỗi batch để không giữ core quá lâu. Vẽ lại được giới hạn độc lập với số frame giả lập.
 
-## 📱 Cài đặt và Trải nghiệm ngay
+- Chạm chỉ báo tốc độ trên màn chơi để bật/tắt tua nhanh mà không cần mở menu.
+- Chọn 1.5x, 2x, 4x, 8x hoặc MAX. Nhãn hiển thị cả tốc độ mục tiêu và tốc độ thực đo từ số frame/thời gian đơn điệu.
+- MAX chạy nhanh nhất thiết bị đáp ứng; không bảo đảm một hệ số cố định trên mọi ROM/điện thoại.
+- Mặc định tắt tiếng khi tua. Có thể bật tiếng tua với cao độ tăng; MAX luôn tắt tiếng. Chưa có time-stretch giữ nguyên cao độ.
+- Pause, resume và đổi tốc độ reset bộ tích luỹ, tránh chạy bù thời gian đã ở nền.
 
-File APK đã được build và ký sẵn, bạn có thể copy trực tiếp vào điện thoại Android để cài đặt:
+## Lưu game và RTC
 
-- **Bản Release siêu nhẹ (Khuyên dùng):** `GBA_Native_K_Release.apk` (~18 MB)
-- **Bản Debug:** `GBA_Native_K.apk` (~24 MB)
-- **File ROM mẫu:** `radical_red(v4.1).gba` (32 MB)
+- Không tự lưu định kỳ, khi ra nền, đổi hoặc đóng game. Dùng slot lưu thủ công hoặc xuất `.sav` / JSON để giữ tiến độ. Thao tác Save bên trong game chỉ cập nhật cartridge trong RAM cho tới khi bạn lưu/xuất thủ công.
+- Có 5 slot thủ công và một checkpoint trước cheat/sửa RAM. Checkpoint này vẫn được tạo để có thể hoàn tác thao tác cheat. Ghi file qua file tạm rồi thay thế.
+- Mỗi lần bấm LƯU, ảnh màn hình game được nhúng cùng state và hiển thị trong slot; ảnh đi theo backup JSON. State cũ chưa có ảnh vẫn có thể tải nếu còn hợp lệ.
+- Tải thành công đóng hộp thoại và vẽ lại màn hình game ngay; tải thất bại hiển thị nguyên nhân tại đúng slot. Worker dừng hết batch đang chạy trước khi lưu/tải.
+- Nạp state lỗi sẽ hoàn tác về trạng thái trước khi tải; state khác hệ máy/CRC ROM bị từ chối.
+- GB/GBC kiểm tra kích thước battery theo cartridge, giữ phần đuôi RTC MBC3. GBA lưu offset RTC trong file `.rtc` đi kèm; JSON backup mang cả dữ liệu này.
+- `.sav` thô không mang offset RTC riêng của ứng dụng. Dùng JSON để chuyển đầy đủ dữ liệu. State từ bản web không tương thích mGBA.
+- Save cũ theo tên được sao chép một lần nếu các ROM gần đây không cho thấy tên trùng; bản cũ vẫn được giữ, cheat cũ được tắt.
 
----
+## Cheat và scanner
 
-## 🛠️ Cách tự build lại dự án
+Cheat/scanner hiện chỉ dành cho **GBA**; bị chặn khi chạy GB/GBC để tránh dùng sai sơ đồ bộ nhớ.
 
-Chỉ cần chạy file script:
-```bash
-build.bat
-```
-Hoặc dùng dòng lệnh Gradle:
-```bash
-gradlew.bat assembleRelease
-```
+- Chỉ cho phép mã đã giải mã thành ghi trực tiếp EWRAM. Chặn BIOS, I/O, IWRAM, hook, patch ROM, ghi gián tiếp và fill hàng loạt.
+- Cần chọn đúng GameShark / Action Replay thay vì tự đoán mã mã hoá. Một số master code và cheat phức tạp vì vậy không được hỗ trợ.
+- Kết quả dò RAM chỉ là ứng viên, không chứng minh đó là item/HP. Thay đổi giá trị trong game rồi lọc tiếp; giao diện hiển thị tối đa 500 ứng viên và không ghi tất cả các ô trùng số.
+- Cheat nhập/tạo từ scanner được lưu ở trạng thái tắt. Bật cheat/sửa RAM tạo checkpoint; menu save có thể khôi phục và tắt mọi cheat. Tắt riêng một cheat không hoàn tác dữ liệu đã ghi.
 
+## Cartridge và boot ROM
 
-## Cheat và dò RAM
+Có cầu nối cảm biến nghiêng/gyro điện thoại, thanh ánh sáng Boktai và rung cartridge. Chỉ bật cảm biến khi cần; thiết bị thiếu cảm biến vẫn có thể mở game thông thường. Các cầu nối này cần kiểm chứng thêm trên điện thoại thật và từng cartridge.
 
-- Mã phải đúng **ROM và phiên bản ROM**. EWRAM vẫn chứa dữ liệu nội bộ của game; không thể tự xác định một ô nhớ là item chỉ từ giá trị của nó.
-- Chặn BIOS, I/O, IWRAM, patch ROM, hook, ghi gián tiếp và lệnh ghi hàng loạt. Một số mã master/cheat phức tạp vì vậy sẽ bị từ chối.
-- Mã GameShark / Action Replay cần chọn đúng định dạng; không tự suy đoán mã mã hoá. Cheat nhập từ backup hoặc tạo từ scanner được lưu ở trạng thái **tắt**.
-- Scanner giữ toàn bộ ứng viên nhưng hiển thị tối đa 500 dòng. Thay đổi giá trị trong game rồi dùng **Lọc tiếp** để tìm địa chỉ; không ghi đồng loạt vào các ô trùng giá trị.
-- Trước khi bật cheat hoặc sửa RAM, ứng dụng tạo một state khôi phục. Trong menu lưu/tải, chọn **Khôi phục trước lần sửa / cheat gần nhất** để nạp lại state và tắt mọi cheat. Tắt một cheat riêng lẻ không hoàn tác dữ liệu đã ghi.
-- Save và cheat mới được tách theo SHA-256 của ROM. Dữ liệu cũ theo tên được sao chép một lần nếu các ROM gần đây không cho thấy tên trùng với ROM khác; file cũ vẫn được giữ, cheat cũ được tắt. Nếu có tên trùng, cần nhập đúng backup cho từng ROM.
-- Backup JSON mới có định danh ROM. State của bộ giả lập web không tương thích state mGBA; có thể chuyển tiến độ qua battery save `.sav`.
+Có thể nhập boot ROM/BIOS từ bộ chọn file; không kèm BIOS thương mại. Thay boot ROM khởi động lại game. Chọn dùng boot mặc định sẽ áp dụng ở lần mở game tiếp theo.
 
-## Kiểm thử
+Chưa tích hợp link cable, netplay, camera hoặc máy in Game Boy. Không hỗ trợ game DS/3DS/PSP. Xem [ghi chú kiến trúc](IMPLEMENTATION_NOTES_2.1.md) cho phần link cable đã khảo sát.
+
+## Build và kiểm thử
+
+Yêu cầu JDK 17/21, Android SDK 35, NDK 27.2.12479018 và CMake 3.22.1; cấu hình SDK bằng `local.properties`.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-# Cần điện thoại hoặc emulator đã kết nối qua ADB:
+# Cần điện thoại hoặc emulator kết nối ADB:
 .\gradlew.bat :app:connectedDebugAndroidTest
-# Kiểm tra ring buffer âm thanh và ranh giới vùng nhớ bằng compiler C++ trên máy:
+# Release, zipalign 16 KB và ký bằng cùng debug keystore của các APK cũ:
+.\build.bat
+# Kiểm tra ring buffer / vùng nhớ trên host:
 g++ -std=c++20 -O2 -pthread app/src/test/cpp/safety_test.cpp -o app/build/safety_test.exe
 .\app\build\safety_test.exe
 ```
 
-Kiểm thử Android dùng ROM homebrew được tạo trong test, không cần ROM thương mại hoặc BIOS riêng.
+Bộ test Android dùng homebrew được tạo trong test, không cần ROM thương mại. Test thời gian mô phỏng các lịch 30/60/90/120/144 Hz; kết quả này không thay thế benchmark nhiệt, pin và độ trễ trên điện thoại thật.
