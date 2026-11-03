@@ -3,13 +3,20 @@ package com.gba.nativeemu.core
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.io.InputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class RomInfo(
     val title: String,
@@ -27,6 +34,9 @@ class RomManager(private val context: Context) {
         private const val TAG = "RomManager"
         private const val PREFS_NAME = "gba_rom_prefs"
         private const val KEY_RECENTS = "recent_roms"
+        private val importWorkers = Executors.newCachedThreadPool { task ->
+            Thread(task, "ROM-import").apply { isDaemon = true }
+        }
         fun hashRom(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().buffered().use { input ->
@@ -43,6 +53,32 @@ class RomManager(private val context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val romsDir = File(context.filesDir, "roms").apply { mkdirs() }
+    @Volatile var lastImportError: String = ""
+        private set
+
+    suspend fun importRomWithTimeout(uri: Uri, timeoutMs: Long = 45_000, progress: (Long) -> Unit = {}): RomInfo =
+        withTimeout(timeoutMs) {
+            suspendCancellableCoroutine { continuation ->
+                val cancelled = AtomicBoolean(false)
+                val stream = AtomicReference<InputStream?>(null)
+                val reader = importWorkers.submit {
+                    try {
+                        val info = importRomFromUri(uri, progress, cancelled, stream)
+                            ?: error(lastImportError.ifBlank { "Không đọc được ROM." })
+                        continuation.resume(info)
+                    } catch (error: Exception) {
+                        continuation.resumeWithException(error)
+                    }
+                }
+                continuation.invokeOnCancellation {
+                    cancelled.set(true)
+                    reader.cancel(true)
+                    // A document provider can block in open/read. Closing its stream
+                    // must not hold the UI thread or delay the timeout notification.
+                    importWorkers.execute { runCatching { stream.getAndSet(null)?.close() } }
+                }
+            }
+        }
 
     fun getRecentRoms(): List<RomInfo> {
         val jsonStr = prefs.getString(KEY_RECENTS, null) ?: return emptyList()
@@ -119,38 +155,58 @@ class RomManager(private val context: Context) {
         return system to title.ifBlank { fallback }
     }
 
-    fun importRomFromUri(uri: Uri): RomInfo? {
+    fun importRomFromUri(
+        uri: Uri,
+        progress: (Long) -> Unit = {},
+        cancelled: AtomicBoolean = AtomicBoolean(false),
+        activeStream: AtomicReference<InputStream?> = AtomicReference(null)
+    ): RomInfo? {
+        lastImportError = ""
         return try {
-            var fileName = "game.gba"
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0) fileName = cursor.getString(index) ?: fileName
-                }
-            }
+            // Display-name queries are optional and some providers stall or reject
+            // them. Read the actual cartridge title from the copied ROM instead.
+            val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "game.gba"
+            check(romsDir.isDirectory || romsDir.mkdirs()) { "Không tạo được thư mục ROM trong ứng dụng." }
             // A provider's display name must never become a path. Store by content hash.
             val temporary = File.createTempFile("rom-", ".tmp", romsDir)
             try {
                 val input = context.contentResolver.openInputStream(uri) ?: return null
+                activeStream.set(input)
+                val digest = MessageDigest.getInstance("SHA-256")
                 input.use { source -> temporary.outputStream().use { out ->
                     val buffer = ByteArray(65536)
                     var total = 0L
                     while (true) {
-                        val count = source.read(buffer)
+                        if (cancelled.get() || Thread.currentThread().isInterrupted) throw CancellationException("Đã huỷ đọc ROM")
+                        var count = source.read(buffer)
                         if (count < 0) break
+                        if (count == 0) {
+                            val byte = source.read()
+                            if (byte < 0) break
+                            buffer[0] = byte.toByte(); count = 1
+                        }
                         total += count
                         require(total <= 64L * 1024 * 1024) { "ROM quá lớn." }
                         out.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                        if (total % (1024 * 1024) < count) progress(total)
                     }
                 } }
                 require(temporary.length() >= 0xC0) { "ROM quá ngắn." }
-                val id = hashRom(temporary)
+                if (cancelled.get()) throw CancellationException("Đã huỷ đọc ROM")
+                val id = digest.digest().joinToString("") { "%02x".format(it) }
                 val (system, title) = cartridgeMetadata(temporary, File(fileName).nameWithoutExtension)
                 val destFile = File(romsDir, "$id.${system.lowercase()}")
                 if (!destFile.exists()) check(temporary.renameTo(destFile))
                 RomInfo(title, destFile.absolutePath, destFile.length(), System.currentTimeMillis(), id, system)
-            } finally { temporary.delete() }
+            } finally { activeStream.set(null); temporary.delete() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            lastImportError = when (e) {
+                is SecurityException -> "Ứng dụng không còn quyền đọc tệp. Hãy chọn lại ROM từ Downloads/bộ nhớ máy."
+                else -> e.localizedMessage ?: "Không đọc được ROM."
+            }
             Log.e(TAG, "Failed to import ROM from URI", e)
             null
         }

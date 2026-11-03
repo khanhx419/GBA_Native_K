@@ -16,6 +16,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -139,8 +143,14 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                     var settings by remember { mutableStateOf(settingsManager.loadSettings()) }
                     val scope = rememberCoroutineScope()
                     var loading by remember { mutableStateOf(false) }
+                    var readingRom by remember { mutableStateOf(false) }
+                    var loadingMessage by remember { mutableStateOf("Đang mở ROM…") }
+                    var romError by remember { mutableStateOf<String?>(null) }
+                    var importJob by remember { mutableStateOf<Job?>(null) }
+                    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
                     suspend fun open(info: RomInfo) {
                         loading = true
+                        loadingMessage = "Đang khởi tạo game…"
                         try {
                             if (loadGame(info)) {
                                 currentTitle = info.title; isRomLoaded = true
@@ -152,11 +162,41 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                             }
                         } finally { loading = false }
                     }
+                    suspend fun importAndOpen(uri: Uri) {
+                        loading = true; readingRom = true
+                        romError = null
+                        loadingMessage = "Đang đọc ROM… Nếu chọn Drive, hãy chờ tệp tải xuống."
+                        try {
+                            val info = romManager.importRomWithTimeout(uri) { bytes ->
+                                mainHandler.post {
+                                    if (readingRom && importJob?.isActive == true) {
+                                        loadingMessage = "Đang đọc ROM: ${bytes / (1024 * 1024)} MB"
+                                    }
+                                }
+                            }
+                            readingRom = false
+                            loadingMessage = "Đang khởi tạo game…"
+                            open(info)
+                        } catch (e: TimeoutCancellationException) {
+                            romError = "Đọc ROM quá lâu. Nếu tệp ở Google Drive, hãy tải file .gba về Downloads/bộ nhớ máy rồi chọn lại."
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            romError = e.localizedMessage ?: "Không đọc được ROM. Hãy chọn lại file .gba."
+                        } finally {
+                            readingRom = false; loading = false
+                        }
+                    }
+                    fun startImport(uri: Uri) {
+                        val previous = importJob
+                        importJob = scope.launch {
+                            previous?.cancelAndJoin()
+                            importAndOpen(uri)
+                        }
+                    }
                     LaunchedEffect(incomingUri) {
                         incomingUri?.let { uri ->
-                            loading = true
-                            val info = withContext(Dispatchers.IO) { romManager.importRomFromUri(uri) }
-                            if (info != null) open(info) else loading = false
+                            startImport(uri)
                         }
                     }
 
@@ -173,13 +213,8 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                     val openRomLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.OpenDocument()
                     ) { uri: Uri? ->
-                        if (uri != null) scope.launch {
-                            loading = true
-                            val info = withContext(Dispatchers.IO) { romManager.importRomFromUri(uri) }
-                            if (info != null) open(info) else {
-                                loading = false
-                                Toast.makeText(this@MainActivity, "Không đọc được ROM", Toast.LENGTH_SHORT).show()
-                            }
+                        if (uri != null) {
+                            startImport(uri)
                         }
                     }
 
@@ -322,9 +357,19 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                         )
                     }
 
+                    romError?.let { message ->
+                        AlertDialog(onDismissRequest = { romError = null },
+                            title = { Text("Không đọc được ROM") }, text = { Text(message) },
+                            confirmButton = { TextButton(onClick = { romError = null }) { Text("Đóng") } })
+                    }
                     if (loading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            androidx.compose.material3.CircularProgressIndicator()
+                            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                androidx.compose.material3.CircularProgressIndicator()
+                                Spacer(Modifier.height(16.dp))
+                                Text(loadingMessage)
+                                if (readingRom) TextButton(onClick = { importJob?.cancel() }) { Text("Huỷ mở ROM") }
+                            }
                         }
                     } else if (isRomLoaded) {
                         GameScreen(

@@ -1,10 +1,11 @@
-# Game Boy Native K — 2.1.2
+# Game Boy Native K — 2.1.3
 
 Trình giả lập Android dùng mGBA C/C++, AAudio và Jetpack Compose, hỗ trợ ROM **GBA, GB và GBC**. Android 8.0 trở lên; APK gồm arm64-v8a, armeabi-v7a và x86_64.
 
 ## Chơi game
 
 - Chọn `.gba`, `.gb` hoặc `.gbc`. Ứng dụng nhận diện bằng nội dung ROM; định danh save/cheat bằng SHA-256.
+- Nhập ROM hiển thị số MB đã đọc, có nút huỷ và giới hạn chờ 45 giây. Nếu Drive chưa tải tệp hoặc không trả dữ liệu, ứng dụng báo lỗi và trở lại thư viện; có thể tải ROM về Downloads rồi chọn lại.
 - Thư viện hiển thị tên và hệ máy. Mở game sẽ nạp battery save đã lưu thủ công; không tự tiếp tục phiên cũ.
 - Kích thước/tỉ lệ gốc lấy từ core (GBA 240×160, GB/GBC 160×144). Có Pixel, Bilinear, LCD, CRT và bảng màu GB xanh.
 - Cấu hình màn hình, tốc độ, âm lượng, bố cục và cảm biến được lưu riêng từng ROM. Game mới kế thừa cấu hình mặc định cũ.

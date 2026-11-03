@@ -158,7 +158,7 @@ class SaveRepository(private val context: Context) {
 
             val root = JSONObject()
             root.put("app", "GBA_Native_K")
-            root.put("version", "2.1.2")
+            root.put("version", "2.1.3")
             root.put("schemaVersion", 3)
             val clock = GbaBridge.nativeClockState()
             if (clock.isNotEmpty()) root.put("cartridgeClockBase64", Base64.encodeToString(clock, Base64.NO_WRAP))
