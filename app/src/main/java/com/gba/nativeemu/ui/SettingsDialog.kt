@@ -2,21 +2,20 @@ package com.gba.nativeemu.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.gba.nativeemu.core.GbaBridge
 import com.gba.nativeemu.storage.EmulatorSettings
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsDialog(
     settings: EmulatorSettings,
@@ -33,312 +32,116 @@ fun SettingsDialog(
     onCloseRom: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var aspect by remember { mutableStateOf(settings.aspectMode) }
-    var speed by remember { mutableStateOf(settings.fastForwardSpeed) }
-    var vol by remember { mutableStateOf(settings.volume) }
-    var opacity by remember { mutableStateOf(settings.gamepadOpacity) }
-    var orientation by remember { mutableStateOf(settings.orientationMode) }
-    var hideControls by remember { mutableStateOf(settings.hideGamepad) }
-    var movement by remember { mutableStateOf(settings.movementMode) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF7C4DFF))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Cài đặt & Tùy chọn", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // --- PHÍM TẮT NHANH TÍNH NĂNG ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Button(
-                        onClick = onOpenSaveStates,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C2C3E)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Saves", fontSize = 11.sp)
-                    }
-
-                    Button(
-                        onClick = onOpenCheats,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C2C3E)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color(0xFFFFD600))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Cheats", fontSize = 11.sp)
-                    }
-
-                    Button(
-                        onClick = onOpenScanner,
-                        modifier = Modifier.weight(1.1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color(0xFF00E5FF))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Dò RAM", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    var tab by remember { mutableIntStateOf(0) }
+    var confirmReset by remember { mutableStateOf(false) }
+    val height = (LocalConfiguration.current.screenHeightDp - 24).coerceAtLeast(200).dp
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(0.94f).heightIn(max = height),
+            shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Cài đặt", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Tiếp tục chơi", maxLines = 1) }
+                }
+                TabRow(selectedTabIndex = tab) {
+                    listOf("Chơi game", "Hình & tiếng", "Điều khiển").forEachIndexed { index, title ->
+                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title, maxLines = 1) })
                     }
                 }
-
-                // --- TÙY CHỈNH VỊ TRÍ PHÍM BẤM ---
-                Button(
-                    onClick = onOpenLayoutEditor,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("🎮 Chỉnh vị trí & kích thước phím", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-
-                // --- KIỂU DI CHUYỂN (D-PAD / JOYSTICK CỐ ĐỊNH / JOYSTICK ĐỘNG) ---
-                Text("Kiểu phím di chuyển", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val movementModes = listOf(
-                        "🎛️ D-Pad" to EmulatorSettings.MOVEMENT_DPAD,
-                        "🕹️ Joy Cố định" to EmulatorSettings.MOVEMENT_JOYSTICK_FIXED,
-                        "✨ Joy Động" to EmulatorSettings.MOVEMENT_JOYSTICK_FLOATING
-                    )
-                    movementModes.forEach { (name, value) ->
-                        FilterChip(
-                            selected = movement == value,
-                            onClick = {
-                                movement = value
-                                onSettingsChanged(settings.copy(movementMode = value))
-                            },
-                            label = { Text(name, fontSize = 10.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                // --- HƯỚNG MÀN HÌNH (XOAY TỰ DO / KHÓA DỌC / KHÓA NGANG) ---
-                Text("Hướng màn hình", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val orientations = listOf(
-                        "🔄 Tự do" to EmulatorSettings.ORIENTATION_AUTO,
-                        "📱 Cố định Dọc" to EmulatorSettings.ORIENTATION_PORTRAIT,
-                        "🖥️ Cố định Ngang" to EmulatorSettings.ORIENTATION_LANDSCAPE
-                    )
-                    orientations.forEach { (name, value) ->
-                        FilterChip(
-                            selected = orientation == value,
-                            onClick = {
-                                orientation = value
-                                onSettingsChanged(settings.copy(orientationMode = value))
-                            },
-                            label = { Text(name, fontSize = 10.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                // --- CHẾ ĐỘ TOÀN MÀN HÌNH (FULL SCREEN) ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Toàn màn hình (Thu hẹp 2 bên)", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
-                        Text("Tỉ lệ 16:9, chừa lề an toàn tránh tai thỏ & nốt ruồi", fontSize = 11.sp, color = Color(0xFFAAAAAA))
-                    }
-                    Switch(
-                        checked = aspect == GbaBridge.ASPECT_STRETCH,
-                        onCheckedChange = { isFull ->
-                            val newAspect = if (isFull) GbaBridge.ASPECT_STRETCH else GbaBridge.ASPECT_FIT
-                            aspect = newAspect
-                            onSettingsChanged(settings.copy(aspectMode = newAspect))
+                key(tab) {
+                    Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when (tab) {
+                            0 -> {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = onOpenSaveStates, modifier = Modifier.heightIn(min = 48.dp)) { Text("Lưu / Tải", maxLines = 1) }
+                                    OutlinedButton(onClick = onOpenCheats, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cheat", maxLines = 1) }
+                                    OutlinedButton(onClick = onOpenScanner, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dò RAM", maxLines = 1) }
+                                }
+                                HorizontalDivider()
+                                val speed = if (isFastForward) settings.fastForwardSpeed else 1f
+                                val label = if (speed == 0f) "MAX" else if (speed == 1f) "1x" else "${speed}x"
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Tốc độ hiện tại: $label", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                    Switch(checked = isFastForward, onCheckedChange = {
+                                        if (it && settings.fastForwardSpeed == 1f) {
+                                            onSettingsChanged(settings.copy(fastForwardSpeed = 2f))
+                                        }
+                                        onToggleFastForward()
+                                    })
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(1f, 1.5f, 2f, 4f, 8f, 0f).forEach { value ->
+                                        FilterChip(selected = speed == value, onClick = {
+                                            if (value != 1f) {
+                                                onSettingsChanged(settings.copy(fastForwardSpeed = value))
+                                            }
+                                            if ((value != 1f) != isFastForward) onToggleFastForward()
+                                        }, label = { Text(if (value == 0f) "MAX" else if (value == 1f) "1x" else "${value}x", maxLines = 1) })
+                                    }
+                                }
+                                Text("Mỗi lần mở game bắt đầu ở tốc độ 1x.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            1 -> {
+                                Text("Tỉ lệ màn hình", fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Tỉ lệ gốc" to GbaBridge.ASPECT_FIT, "Pixel 1x" to GbaBridge.ASPECT_1X, "Pixel 2x" to GbaBridge.ASPECT_2X).forEach { (title, value) ->
+                                        FilterChip(selected = settings.aspectMode == value, onClick = { onSettingsChanged(settings.copy(aspectMode = value)) }, label = { Text(title, maxLines = 1) })
+                                    }
+                                }
+                                Text("Bộ lọc", fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Pixel", "Mượt", "LCD", "CRT", "GB xanh").forEachIndexed { index, title ->
+                                        FilterChip(selected = settings.videoFilter == index, onClick = { onSettingsChanged(settings.copy(videoFilter = index)) }, label = { Text(title, maxLines = 1) })
+                                    }
+                                }
+                                Text("Âm lượng: ${(settings.volume * 100).toInt()}%")
+                                Slider(value = settings.volume, onValueChange = { onSettingsChanged(settings.copy(volume = it, isMuted = it <= 0.01f)) })
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Âm thanh khi tua nhanh", modifier = Modifier.weight(1f))
+                                    Switch(settings.fastForwardAudio, { onSettingsChanged(settings.copy(fastForwardAudio = it)) })
+                                }
+                                OutlinedButton(onClick = onImportBootRom) { Text("Nạp boot ROM / BIOS", maxLines = 1) }
+                                if (settings.bootRomPath.isNotBlank()) TextButton(onClick = { onSettingsChanged(settings.copy(bootRomPath = "")) }) { Text("Dùng boot mặc định ở lần mở sau") }
+                            }
+                            2 -> {
+                                Button(onClick = onOpenLayoutEditor, modifier = Modifier.heightIn(min = 48.dp)) { Text("Chỉnh vị trí & cỡ phím", maxLines = 1) }
+                                OutlinedButton(onClick = onConfigureController, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ánh xạ tay cầm", maxLines = 1) }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("D-Pad", "Joystick cố định", "Joystick động").forEachIndexed { index, title ->
+                                        FilterChip(selected = settings.movementMode == index, onClick = { onSettingsChanged(settings.copy(movementMode = index)) }, label = { Text(title, maxLines = 1) })
+                                    }
+                                }
+                                Text("Độ rõ phím: ${(settings.gamepadOpacity * 100).toInt()}%")
+                                Slider(value = settings.gamepadOpacity, valueRange = 0.2f..1f, onValueChange = { onSettingsChanged(settings.copy(gamepadOpacity = it)) })
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Ẩn phím ảo", modifier = Modifier.weight(1f))
+                                    Switch(settings.hideGamepad, { onSettingsChanged(settings.copy(hideGamepad = it)) })
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Cảm biến nghiêng / xoay", modifier = Modifier.weight(1f))
+                                    Switch(settings.motionSensors, { onSettingsChanged(settings.copy(motionSensors = it)) })
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Rung cartridge", modifier = Modifier.weight(1f))
+                                    Switch(settings.cartridgeRumble, { onSettingsChanged(settings.copy(cartridgeRumble = it)) })
+                                }
+                                Text("Ánh sáng Boktai: ${settings.solarLevel}/9")
+                                Slider(value = settings.solarLevel.toFloat(), valueRange = 0f..9f, steps = 8, onValueChange = { onSettingsChanged(settings.copy(solarLevel = it.toInt())) })
+                            }
                         }
-                    )
-                }
-
-                // --- TỈ LỆ KHUNG HÌNH (ASPECT RATIO) ---
-                Text("Tỉ lệ khung hình game", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val aspects = listOf(
-                        "Tỉ lệ gốc" to GbaBridge.ASPECT_FIT,
-                        "Thu hẹp 2 bên" to GbaBridge.ASPECT_STRETCH,
-                        "Tràn 100%" to GbaBridge.ASPECT_FULL,
-                        "1x" to GbaBridge.ASPECT_1X,
-                        "2x" to GbaBridge.ASPECT_2X
-                    )
-                    aspects.forEach { (name, value) ->
-                        FilterChip(
-                            selected = aspect == value,
-                            onClick = {
-                                aspect = value
-                                onSettingsChanged(settings.copy(aspectMode = value))
-                            },
-                            label = { Text(name, fontSize = 10.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
-
-                // --- TỐC ĐỘ TUA NHANH ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Tua nhanh (${if (speed == 0f) "MAX" else "${speed}x"})", style = MaterialTheme.typography.titleSmall, color = Color(0xFFFF9100))
-                    Switch(
-                        checked = isFastForward,
-                        onCheckedChange = { onToggleFastForward() }
-                    )
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { confirmReset = true }) { Text("Khởi động lại", maxLines = 1) }
+                    TextButton(onClick = onCloseRom) { Text("Về thư viện", maxLines = 1) }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(1.5f, 2.0f, 4.0f, 8.0f, 0f).forEach { s ->
-                        FilterChip(
-                            selected = speed == s,
-                            onClick = {
-                                speed = s
-                                onSettingsChanged(settings.copy(fastForwardSpeed = s))
-                            },
-                            label = { Text(if (s == 0f) "MAX" else "${s}x", fontSize = 11.sp) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tiếng khi tua (cao độ tăng, MAX tắt tiếng)", fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = settings.fastForwardAudio,
-                        onCheckedChange = { onSettingsChanged(settings.copy(fastForwardAudio = it)) })
-                }
-                Text("Màn hình", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    listOf("Pixel", "Mượt", "LCD", "CRT", "GB xanh").forEachIndexed { index, title ->
-                        FilterChip(selected = settings.videoFilter == index,
-                            onClick = { onSettingsChanged(settings.copy(videoFilter = index)) }, label = { Text(title, fontSize = 10.sp) })
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cảm biến nghiêng / xoay điện thoại", fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Switch(settings.motionSensors, { onSettingsChanged(settings.copy(motionSensors = it)) })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Rung cartridge", fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Switch(settings.cartridgeRumble, { onSettingsChanged(settings.copy(cartridgeRumble = it)) })
-                }
-                Text("Ánh sáng Boktai: ${settings.solarLevel}/9", fontSize = 12.sp)
-                Slider(value = settings.solarLevel.toFloat(), valueRange = 0f..9f, steps = 8,
-                    onValueChange = { onSettingsChanged(settings.copy(solarLevel = it.toInt())) })
-                OutlinedButton(onClick = onImportBootRom, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (settings.bootRomPath.isBlank()) "Nạp boot ROM / BIOS" else "Thay boot ROM / BIOS", fontSize = 12.sp)
-                }
-                if (settings.bootRomPath.isNotBlank()) {
-                    TextButton(onClick = { onSettingsChanged(settings.copy(bootRomPath = "")) }) {
-                        Text("Dùng boot mặc định từ lần mở game tiếp theo", fontSize = 11.sp)
-                    }
-                }
-                OutlinedButton(onClick = onConfigureController, modifier = Modifier.fillMaxWidth()) { Text("Ánh xạ tay cầm Bluetooth / USB") }
-                // --- ÂM LƯỢNG ---
-                Text("Âm lượng: ${(vol * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = Color(0xFF00E5FF))
-                Slider(
-                    value = vol,
-                    onValueChange = {
-                        vol = it
-                        onSettingsChanged(settings.copy(volume = it, isMuted = it <= 0.01f))
-                    },
-                    valueRange = 0f..1f
-                )
-
-                // --- ĐỘ MỜ PHÍM ẢO ---
-                Text("Độ mờ phím ảo: ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
-                Slider(
-                    value = opacity,
-                    onValueChange = {
-                        opacity = it
-                        onSettingsChanged(settings.copy(gamepadOpacity = it))
-                    },
-                    valueRange = 0.2f..1.0f
-                )
-
-                // --- ẨN PHÍM ẢO (TOÀN MÀN HÌNH GAME) ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Ẩn phím ảo (Toàn màn hình game)", style = MaterialTheme.typography.titleSmall)
-                        Text("Dành cho tay cầm Bluetooth hoặc hiển thị 100% video", fontSize = 11.sp, color = Color(0xFFAAAAAA))
-                    }
-                    Switch(
-                        checked = hideControls,
-                        onCheckedChange = { checked ->
-                            hideControls = checked
-                            onSettingsChanged(settings.copy(hideGamepad = checked))
-                        }
-                    )
-                }
-
-                HorizontalDivider(color = Color(0x33FFFFFF))
-
-                // --- NÚT HỆ THỐNG (RESET & THOÁT) ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onResetGame,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFB74D)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Reset Game", fontSize = 12.sp)
-                    }
-
-                    Button(
-                        onClick = onCloseRom,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Đóng ROM", fontSize = 12.sp)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Xong", color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold)
             }
         }
-    )
+    }
+    if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false }, title = { Text("Khởi động lại game?") },
+        text = { Text("Tiến độ chưa lưu trong phiên hiện tại sẽ mất.") },
+        confirmButton = { TextButton(onClick = { confirmReset = false; onResetGame() }) { Text("Khởi động lại") } },
+        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Huỷ") } })
 }

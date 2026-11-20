@@ -18,6 +18,33 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class RomImportTest {
+    @Test fun launcherDoesNotReplayExternalUri() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val activity = instrumentation.startActivitySync(android.content.Intent(context, MainActivity::class.java).apply {
+            action = android.content.Intent.ACTION_MAIN
+            data = Uri.parse("content://must-not-be-opened.invalid/old-drive-rom")
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }) as MainActivity
+        try {
+            instrumentation.waitForIdleSync()
+            assertEquals(android.content.Intent.ACTION_MAIN, activity.intent.action)
+            assertNull(activity.intent.data)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+        }
+    }
+    @Test fun romPickerStartsInLocalDownloads() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = LocalRomDocumentContract().createIntent(context, arrayOf("*/*"))
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, intent.action)
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<Uri>(android.provider.DocumentsContract.EXTRA_INITIAL_URI)!!
+        assertEquals("com.android.externalstorage.documents", uri.authority)
+        assertEquals("primary:Download", android.provider.DocumentsContract.getDocumentId(uri))
+        assertNull(intent.`package`)
+    }
     private fun awaitTemporaryCleanup(root: File) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         fun hasTemporary() = File(root, "roms").listFiles().orEmpty().any { it.extension == "tmp" }

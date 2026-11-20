@@ -278,7 +278,7 @@ class NativeSafetyTest {
             assertTrue(label, node!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
         }
         try {
-            click("Menu"); click("Saves")
+            click("Menu"); click("Lưu / Tải")
             assertNotNull(find("Quản lý Lưu / Tải Game", false))
             assertTrue(GbaBridge.nativeWriteMemory(0x02001000, 123, 2))
             click("LƯU")
@@ -553,37 +553,41 @@ class NativeSafetyTest {
         } finally { runner.close(); file.delete() }
     }
 
-    @Test fun quickSpeedToggleWorksFromGameWithoutSettingsMenu() {
+    @Test fun landscapeGameStartsAtOneXAndSpeedControlsStayInSettings() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val file = File(directory, "quick-speed.gba").apply { writeBytes(rom()) }
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val file = File(directory, "menu-speed.gba").apply { writeBytes(rom()) }
+        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW; data = Uri.fromFile(file); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val activity = instrumentation.startActivitySync(intent) as MainActivity
-        try {
-            fun find(label: String): android.view.accessibility.AccessibilityNodeInfo? {
-                val deadline = SystemClock.uptimeMillis() + 10000
-                while (SystemClock.uptimeMillis() < deadline) {
-                    val queue = java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
-                    instrumentation.uiAutomation.rootInActiveWindow?.let { queue.add(it) }
-                    while (!queue.isEmpty()) {
-                        val node = queue.removeFirst()
-                        if (node.text?.toString()?.contains(label) == true) {
-                            if (node.isClickable) return node
-                            node.parent?.takeIf { it.isClickable }?.let { return it }
-                        }
-                        for (index in 0 until node.childCount) node.getChild(index)?.let { queue.add(it) }
+        }) as MainActivity
+        fun find(label: String, clickable: Boolean = false): android.view.accessibility.AccessibilityNodeInfo? {
+            val deadline = SystemClock.uptimeMillis() + 10000
+            while (SystemClock.uptimeMillis() < deadline) {
+                val queue = java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+                instrumentation.uiAutomation.rootInActiveWindow?.let { queue.add(it) }
+                while (!queue.isEmpty()) {
+                    val node = queue.removeFirst()
+                    assertFalse("Speed telemetry must stay off the game overlay", node.text?.contains("thực tế") == true)
+                    if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                        if (!clickable || node.isClickable) return node
+                        node.parent?.takeIf { it.isClickable }?.let { return it }
                     }
-                    SystemClock.sleep(100)
+                    for (index in 0 until node.childCount) node.getChild(index)?.let { queue.add(it) }
                 }
-                return null
+                SystemClock.sleep(100)
             }
-            val speed = find("thực tế")
-            assertNotNull("Speed indicator must be directly clickable", speed)
-            assertTrue(speed!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-            assertNotNull("2x label must appear after toggling", find("2.0x"))
-            assertTrue(find("2.0x")!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-            assertNotNull("Normal speed must return", find("1.0x"))
+            return null
+        }
+        try {
+            val menu = find("Menu", true)
+            assertNotNull(menu)
+            assertEquals(android.content.res.Configuration.ORIENTATION_LANDSCAPE, activity.resources.configuration.orientation)
+            instrumentation.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
+            assertNotNull(find("Tốc độ hiện tại: 1x"))
+            assertTrue(find("2.0x", true)!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            assertNotNull(find("Tốc độ hiện tại: 2.0x"))
+            assertTrue(find("1x", true)!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            assertNotNull(find("Tốc độ hiện tại: 1x"))
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()

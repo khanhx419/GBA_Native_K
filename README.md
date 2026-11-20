@@ -1,8 +1,11 @@
-# Game Boy Native K — 2.1.3
+# Game Boy Native K — 2.1.4
 
 Trình giả lập Android dùng mGBA C/C++, AAudio và Jetpack Compose, hỗ trợ ROM **GBA, GB và GBC**. Android 8.0 trở lên; APK gồm arm64-v8a, armeabi-v7a và x86_64.
 
 ## Chơi game
+
+- Android cố định màn hình ngang, giữ tỉ lệ game gốc; nút toàn màn hình không xuất hiện trên màn chơi. Menu chia ba mục với nút lớn và các lựa chọn tự xuống hàng.
+- Bộ chọn ROM mở mặc định tại Downloads. Intent mở ROM được xử lý một lần, không tự đọc lại nguồn Drive khi mở lại ứng dụng.
 
 - Chọn `.gba`, `.gb` hoặc `.gbc`. Ứng dụng nhận diện bằng nội dung ROM; định danh save/cheat bằng SHA-256.
 - Nhập ROM hiển thị số MB đã đọc, có nút huỷ và giới hạn chờ 45 giây. Nếu Drive chưa tải tệp hoặc không trả dữ liệu, ứng dụng báo lỗi và trở lại thư viện; có thể tải ROM về Downloads rồi chọn lại.
@@ -15,8 +18,8 @@ Trình giả lập Android dùng mGBA C/C++, AAudio và Jetpack Compose, hỗ tr
 
 Giả lập chạy trên worker riêng; GL chỉ hiển thị ảnh mới nhất. Vòng chạy có ngân sách thời gian cho mỗi batch để không giữ core quá lâu. Vẽ lại được giới hạn độc lập với số frame giả lập.
 
-- Chạm chỉ báo tốc độ trên màn chơi để bật/tắt tua nhanh mà không cần mở menu.
-- Chọn 1.5x, 2x, 4x, 8x hoặc MAX. Nhãn hiển thị cả tốc độ mục tiêu và tốc độ thực đo từ số frame/thời gian đơn điệu.
+- Mở Menu → Chơi game để chọn tốc độ; mỗi lần mở ROM bắt đầu ở 1x. Màn chơi không hiển thị nhãn tốc độ.
+- Chọn 1x, 1.5x, 2x, 4x, 8x hoặc MAX. Menu hiển thị tốc độ đang chọn; khi tắt tua nhanh, luôn hiển thị 1x.
 - MAX chạy nhanh nhất thiết bị đáp ứng; không bảo đảm một hệ số cố định trên mọi ROM/điện thoại.
 - Mặc định tắt tiếng khi tua. Có thể bật tiếng tua với cao độ tăng; MAX luôn tắt tiếng. Chưa có time-stretch giữ nguyên cao độ.
 - Pause, resume và đổi tốc độ reset bộ tích luỹ, tránh chạy bù thời gian đã ở nền.

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.opengl.GLSurfaceView
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -39,7 +40,6 @@ import com.gba.nativeemu.storage.SaveRepository
 import com.gba.nativeemu.storage.SettingsManager
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.roundToInt
@@ -70,14 +70,13 @@ fun GameScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Thread-safe / volatile holders for GLRenderer thread
-    val fastForwardSpeedRef = remember { AtomicReference(settings.fastForwardSpeed) }
     val filterRef = remember { AtomicInteger(settings.videoFilter) }
     val modalPauseRef = remember { AtomicBoolean(false) }
     val aspectRef = remember { AtomicInteger(settings.aspectMode) }
     val currentKeyMaskRef = remember { AtomicInteger(0) }
 
-    var isFastForward by remember { mutableStateOf(false) }
-    var fpsText by remember { mutableStateOf("Đang khởi động…") }
+    var isFastForward by remember(gameId) { mutableStateOf(false) }
+
 
     // Layout Customization State
     var isEditingLayout by remember { mutableStateOf(false) }
@@ -125,17 +124,17 @@ fun GameScreen(
     val runner = remember(gameId) {
         EmulationRunner(
             keys = { currentKeyMaskRef.get() or physicalKeyMask.get() },
-            statistics = { fpsText = it },
+            statistics = {},
             failure = { message -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() },
             requestFrame = { glView.requestRender() }
         )
     }
     LaunchedEffect(settings.fastForwardSpeed, isFastForward) {
-        fastForwardSpeedRef.set(settings.fastForwardSpeed)
         runner.speed = if (isFastForward) settings.fastForwardSpeed else 1f
     }
 
-    val modalPaused = showSettingsDialog || showSaveStateDialog || showCheatDialog || isEditingLayout || controllerDialogOpen
+    val modalPaused = showSettingsDialog || showSaveStateDialog || showCheatDialog || showMemoryScannerDialog || isEditingLayout || controllerDialogOpen
+    BackHandler(enabled = !modalPaused) { showSettingsDialog = true }
     SideEffect { modalPauseRef.set(modalPaused) }
     LaunchedEffect(modalPaused) {
         if (modalPaused || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) runner.pause()
@@ -213,30 +212,12 @@ fun GameScreen(
         VirtualGamepad(
             modifier = Modifier.fillMaxSize(),
             opacity = settings.gamepadOpacity,
-            fpsText = fpsText,
-            isFastForward = isFastForward,
             isLandscape = isLandscape,
             layoutState = layoutState,
             movementMode = settings.movementMode,
             isEditingLayout = isEditingLayout,
-            isFullScreen = settings.aspectMode == GbaBridge.ASPECT_STRETCH || settings.aspectMode == GbaBridge.ASPECT_FULL,
+            selectedElementId = selectedElementId,
             hideGamepad = settings.hideGamepad,
-            onToggleFastForward = { isFastForward = !isFastForward },
-            onToggleFullScreen = {
-                val newAspect = if (settings.aspectMode == GbaBridge.ASPECT_STRETCH || settings.aspectMode == GbaBridge.ASPECT_FULL) {
-                    GbaBridge.ASPECT_FIT
-                } else {
-                    GbaBridge.ASPECT_STRETCH
-                }
-                val newSettings = settings.copy(aspectMode = newAspect)
-                onSettingsChanged(newSettings)
-                val msg = if (newAspect == GbaBridge.ASPECT_STRETCH) {
-                    "🖥️ Toàn màn hình (Thu hẹp 2 bên, tránh tai thỏ)"
-                } else {
-                    "📱 Tỉ lệ gốc của hệ máy"
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            },
             onSelectElement = { id -> selectedElementId = id },
             onMoveElement = { id, dx, dy ->
                 layoutState = layoutState.updateElement(id) {
@@ -290,7 +271,6 @@ fun GameScreen(
                 isFastForward = isFastForward,
                 onToggleFastForward = { isFastForward = !isFastForward },
                 onSettingsChanged = { newSettings ->
-                    fastForwardSpeedRef.set(newSettings.fastForwardSpeed)
                     onSettingsChanged(newSettings)
                     GbaBridge.nativeSetAudioVolume(newSettings.volume)
                     GbaBridge.nativeSetAudioMute(newSettings.isMuted)
@@ -316,9 +296,14 @@ fun GameScreen(
                     isEditingLayout = true
                 },
                 onResetGame = {
+                    runner.pause()
                     saveRepository.clearSession(gameId)
                     GbaBridge.nativeReset()
                     cheatRepository.applyActiveCheats(gameId)
+                    currentKeyMaskRef.set(0)
+                    physicalKeyMask.set(0)
+                    glView.requestRender()
+                    showSettingsDialog = false
                     onResetGame()
                     Toast.makeText(context, "🔄 Đã khởi động lại game", Toast.LENGTH_SHORT).show()
                 },

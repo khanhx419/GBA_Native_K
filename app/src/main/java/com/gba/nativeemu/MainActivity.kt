@@ -30,6 +30,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -70,7 +71,9 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        incomingUri = intent?.data
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        incomingUri = if (savedInstanceState == null && intent?.action == Intent.ACTION_VIEW) intent.data else null
+        setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
 
         try {
             // Keep screen on during gameplay
@@ -196,22 +199,19 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                     }
                     LaunchedEffect(incomingUri) {
                         incomingUri?.let { uri ->
+                            incomingUri = null
                             startImport(uri)
                         }
                     }
 
                     // Apply requested screen orientation whenever orientationMode changes
                     LaunchedEffect(settings.orientationMode) {
-                        requestedOrientation = when (settings.orientationMode) {
-                            EmulatorSettings.ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            EmulatorSettings.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        }
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
 
                     // SAF Launcher for Opening ROM
                     val openRomLauncher = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.OpenDocument()
+                        contract = LocalRomDocumentContract()
                     ) { uri: Uri? ->
                         if (uri != null) {
                             startImport(uri)
@@ -240,6 +240,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                     temporary.delete(); error("Boot ROM không phù hợp hệ máy")
                                 }
                                 saveRepository.clearSession(id)
+                                cheatRepository.applyActiveCheats(id)
                                 temporary.path
                             } }
                             result.onSuccess { path ->
@@ -272,6 +273,9 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                         val title = currentGameTitle
                         if (uri != null && title != null) scope.launch {
                             val ok = withContext(Dispatchers.IO) { saveRepository.importBatterySaveFromUri(title, uri) }
+                            if (ok) {
+                                cheatRepository.applyActiveCheats(title)
+                            }
                             Toast.makeText(
                                 this@MainActivity,
                                 if (ok) "Save file imported & restored!" else "Failed to import save",
@@ -316,6 +320,10 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                     val cheats = cheatRepository.jsonArrayToCheats(arr)
                                     cheatRepository.saveCheats(title, cheats)
                                     cheatRepository.applyActiveCheats(title)
+                                } ?: run {
+                                    if (res.batteryRestored) {
+                                        cheatRepository.applyActiveCheats(title)
+                                    }
                                 }
                                 val statusMsg = buildString {
                                     append("✅ Đã khôi phục dữ liệu từ JSON!")
@@ -337,7 +345,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                             onDismissRequest = { showControllerBindings = false; pendingBinding = null },
                             title = { Text("Ánh xạ tay cầm") },
                             text = {
-                                Column(Modifier.onPreviewKeyEvent { captureBinding(it.nativeKeyEvent) }) {
+                                Column(Modifier.onPreviewKeyEvent { captureBinding(it.nativeKeyEvent) }.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                                     Text(if (pendingBinding == null) "Chọn nút, rồi nhấn phím trên tay cầm." else "Đang chờ phím tay cầm…", fontSize = 12.sp)
                                     listOf("A" to GbaBridge.KEY_A, "B" to GbaBridge.KEY_B,
                                         "Start" to GbaBridge.KEY_START, "Select" to GbaBridge.KEY_SELECT,
@@ -346,7 +354,12 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                         "Trái" to GbaBridge.KEY_LEFT, "Phải" to GbaBridge.KEY_RIGHT).chunked(2).forEach { row ->
                                         Row {
                                             row.forEach { (label, mask) ->
-                                                Button(onClick = { pendingBinding = mask }, modifier = Modifier.weight(1f).padding(2.dp)) { Text(label) }
+                                                val isWaiting = pendingBinding == mask
+                                                Button(
+                                                    onClick = { pendingBinding = mask },
+                                                    modifier = Modifier.weight(1f).padding(2.dp),
+                                                    colors = if (isWaiting) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)) else androidx.compose.material3.ButtonDefaults.buttonColors()
+                                                ) { Text(if (isWaiting) "$label (Nhấn phím…)" else label) }
                                             }
                                         }
                                     }
@@ -461,8 +474,8 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        incomingUri = intent.data
+        incomingUri = if (intent.action == Intent.ACTION_VIEW) intent.data else null
+        setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
     }
 
     private fun hideSystemUI() {

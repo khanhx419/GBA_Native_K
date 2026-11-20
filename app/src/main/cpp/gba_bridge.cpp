@@ -202,12 +202,51 @@ static bool saveStateWithScreen(VFile* vf) {
         std::copy_n(sVideoBuffer + y * VIDEO_STRIDE, sWidth, pixels.data() + y * sWidth);
     mStateExtdataItem screenshot{static_cast<int32_t>(pixels.size() * sizeof(uint32_t)), pixels.data(), nullptr};
     mStateExtdataPut(&extdata, EXTDATA_SCREENSHOT, &screenshot);
+    if (sCore && sCore->platform(sCore) == mPLATFORM_GBA &&
+        (static_cast<GBA*>(sCore->board)->memory.hw.devices & HW_RTC)) {
+        const auto& rtc = static_cast<GBA*>(sCore->board)->memory.hw.rtc;
+        auto* rtcBytes = static_cast<uint8_t*>(malloc(24));
+        if (rtcBytes) {
+            memset(rtcBytes, 0, 24);
+            memcpy(rtcBytes, "GBRT\x01", 5);
+            uint64_t offset = static_cast<int64_t>(rtc.offset);
+            for (int i = 0; i < 8; ++i) rtcBytes[8 + i] = uint8_t(offset >> (8 * i));
+            rtcBytes[16] = rtc.control;
+            mStateExtdataItem rtcItem{24, rtcBytes, free};
+            mStateExtdataPut(&extdata, EXTDATA_RTC, &rtcItem);
+        }
+    }
     if (ok) {
         vf->truncate(vf, sCore->stateSize(sCore));
         ok = vf->seek(vf, sCore->stateSize(sCore), SEEK_SET) >= 0 && mStateExtdataSerialize(&extdata, vf);
     }
     mStateExtdataDeinit(&extdata);
     return ok;
+}
+
+static void restoreStateRtcExtdata(VFile* vf) {
+    if (!sCore || sCore->platform(sCore) != mPLATFORM_GBA) return;
+    mStateExtdata extdata;
+    mStateExtdataInit(&extdata);
+    if (mCoreExtractExtdata(sCore, vf, &extdata)) {
+        mStateExtdataItem item{};
+        if (mStateExtdataGet(&extdata, EXTDATA_RTC, &item) && item.data && item.size == 24) {
+            const auto* data = static_cast<const uint8_t*>(item.data);
+            if (memcmp(data, "GBRT", 4) == 0 && data[4] == 1) {
+                uint64_t offset = 0;
+                for (int i = 0; i < 8; ++i) offset |= uint64_t(data[8 + i]) << (8 * i);
+                const auto signedOffset = static_cast<int64_t>(offset);
+                if (signedOffset >= std::numeric_limits<time_t>::min() &&
+                    signedOffset <= std::numeric_limits<time_t>::max()) {
+                    auto& hw = static_cast<GBA*>(sCore->board)->memory.hw;
+                    if (!(hw.devices & HW_RTC)) GBAHardwareInitRTC(&hw);
+                    hw.rtc.offset = static_cast<time_t>(signedOffset);
+                    hw.rtc.control = data[16];
+                }
+            }
+        }
+    }
+    mStateExtdataDeinit(&extdata);
 }
 
 extern "C" {
@@ -530,10 +569,14 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeLoadState(
     }
     const int flags = SAVESTATE_SAVEDATA | SAVESTATE_RTC | SAVESTATE_SCREENSHOT;
     bool success = mCoreLoadStateNamed(sCore, vf, flags);
-    if (!success) {
+    if (success) {
+        restoreStateRtcExtdata(vf);
+    } else {
         sStateError = "mGBA từ chối trạng thái CPU/BIOS trong state. Phiên hiện tại đã được khôi phục.";
         previous->seek(previous, 0, SEEK_SET);
-        if (!mCoreLoadStateNamed(sCore, previous, flags))
+        if (mCoreLoadStateNamed(sCore, previous, flags))
+            restoreStateRtcExtdata(previous);
+        else
             sStateError = "Tải và khôi phục state đều thất bại. Hãy khởi động lại ROM.";
     }
     previous->close(previous);
@@ -611,6 +654,8 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeLoadBattery(
     if (success) {
         sCore->reset(sCore); // Games normally read battery data only during boot.
         sAudioEngine.reset();
+        sLastPresentation = 0;
+        publishVideo();
     }
     return success ? JNI_TRUE : JNI_FALSE;
 }
@@ -784,6 +829,8 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeReset(
     if (sCore) {
         sCore->reset(sCore);
         sAudioEngine.reset();
+        sLastPresentation = 0;
+        publishVideo();
         LOGI("Emulation reset");
     }
 }

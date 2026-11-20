@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +42,7 @@ fun SaveStateDialog(
     onRestoreCheatCheckpoint: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val previewHeight = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 64.dp else 112.dp
     var message by remember { mutableStateOf<String?>(null) }
     var messageSlot by remember { mutableStateOf<Int?>(null) }
     var isErrorMessage by remember { mutableStateOf(false) }
@@ -105,7 +108,7 @@ fun SaveStateDialog(
                                 bitmap = preview.asImageBitmap(),
                                 contentDescription = "Ảnh lúc lưu Vị trí $slot",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(112.dp).padding(top = 8.dp)
+                                modifier = Modifier.fillMaxWidth().height(previewHeight).padding(top = 8.dp)
                             )
                         } else if (exists) {
                             Text("Chưa có ảnh xem trước", color = Color.Gray, fontSize = 11.sp,

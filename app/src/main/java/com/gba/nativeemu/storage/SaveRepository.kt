@@ -63,6 +63,9 @@ class SaveRepository(private val context: Context) {
     fun saveState(gameName: String, slot: Int): Boolean {
         val file = getStateFile(gameName, slot)
         val success = GbaBridge.nativeSaveState(slot, file.absolutePath)
+        if (success) {
+            saveBattery(gameName)
+        }
         Log.i(TAG, "saveState slot $slot for $gameName: success=$success, size=${file.length()}")
         return success && file.exists() && file.length() > 0
     }
@@ -158,7 +161,7 @@ class SaveRepository(private val context: Context) {
 
             val root = JSONObject()
             root.put("app", "GBA_Native_K")
-            root.put("version", "2.1.3")
+            root.put("version", "2.1.4")
             root.put("schemaVersion", 3)
             val clock = GbaBridge.nativeClockState()
             if (clock.isNotEmpty()) root.put("cartridgeClockBase64", Base64.encodeToString(clock, Base64.NO_WRAP))
@@ -402,7 +405,11 @@ class SaveRepository(private val context: Context) {
             try {
                 pendingFiles.forEach { (file, bytes) ->
                     originals[file]?.let { atomicWrite(File(file.path + ".previous"), it) }
-                    atomicWrite(file, bytes)
+                    if (file.extension == "rtc" && bytes.isEmpty()) {
+                        file.delete()
+                    } else {
+                        atomicWrite(file, bytes)
+                    }
                 }
                 if (pendingFiles.containsKey(getBatterySaveFile(gameName))) {
                     check(loadBattery(gameName)) { "Core không khôi phục được battery save." }

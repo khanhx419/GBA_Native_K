@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,17 +46,12 @@ import kotlin.math.sqrt
 fun VirtualGamepad(
     modifier: Modifier = Modifier,
     opacity: Float = 0.85f,
-    fpsText: String,
-    isFastForward: Boolean,
     isLandscape: Boolean = false,
     layoutState: CustomLayoutState = CustomLayoutState(),
     isEditingLayout: Boolean = false,
     selectedElementId: String = "dpad",
     movementMode: Int = EmulatorSettings.MOVEMENT_DPAD,
-    isFullScreen: Boolean = false,
     hideGamepad: Boolean = false,
-    onToggleFastForward: () -> Unit = {},
-    onToggleFullScreen: () -> Unit = {},
     onSelectElement: (String) -> Unit = {},
     onMoveElement: (String, Float, Float) -> Unit = { _, _, _ -> },
     onMenuClick: () -> Unit,
@@ -114,7 +107,7 @@ fun VirtualGamepad(
     ) {
         if (!isLandscape) {
             // ==================== PORTRAIT MODE ====================
-            // 1. Top Toolbar (FPS on left, Select & Start & Fullscreen & Menu on right)
+            // SELECT / START and a large menu target.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,29 +116,9 @@ fun VirtualGamepad(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: FPS & Thermal Status Badge
-                Row(
-                    modifier = Modifier
-                        .background(Color(0xCC14141E), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(if (isFastForward) Color(0xFFFF9100) else Color(0xFF00E676), CircleShape)
-                    )
-                    Text(
-                        text = fpsText,
-                        modifier = Modifier.clickable(onClick = onToggleFastForward),
-                        color = if (isFastForward) Color(0xFFFFB74D) else Color(0xFF00E676),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
 
-                // Right: SELECT, START, Fullscreen, and Hamburger Menu (☰)
+
+                // SELECT, START and Menu
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -181,29 +154,13 @@ fun VirtualGamepad(
                         )
                     }
 
-                    // Full Screen Toggle Button (⛶)
-                    IconButton(
-                        onClick = onToggleFullScreen,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(
-                                if (isFullScreen) Color(0xCC00838F) else Color(0x992C2C3E),
-                                RoundedCornerShape(8.dp)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = if (isFullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullScreen) "Thu nhỏ 3:2" else "Toàn màn hình",
-                            tint = if (isFullScreen) Color(0xFF00E5FF) else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+
 
                     // Hamburger Menu Button (☰ - Fixed)
                     IconButton(
                         onClick = onMenuClick,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(48.dp)
                             .background(Color(0x992C2C3E), RoundedCornerShape(8.dp))
                     ) {
                         Icon(
@@ -404,7 +361,7 @@ fun VirtualGamepad(
             }
         } else {
             // ==================== LANDSCAPE MODE ====================
-            // 1. Top Toolbar (FPS on left, Select & Start in middle, Fullscreen & Menu on right)
+            // SELECT / START and a large menu target.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -413,27 +370,7 @@ fun VirtualGamepad(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: FPS & Thermal Status Badge
-                Row(
-                    modifier = Modifier
-                        .background(Color(0xCC14141E), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(if (isFastForward) Color(0xFFFF9100) else Color(0xFF00E676), CircleShape)
-                    )
-                    Text(
-                        text = fpsText,
-                        modifier = Modifier.clickable(onClick = onToggleFastForward),
-                        color = if (isFastForward) Color(0xFFFFB74D) else Color(0xFF00E676),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+
 
                 // Center: SELECT & START (Draggable & Editable)
                 Row(
@@ -466,33 +403,17 @@ fun VirtualGamepad(
                     )
                 }
 
-                // Right: Fullscreen Toggle and Hamburger Menu Button (☰)
+                // Menu
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Full Screen Toggle Button (⛶)
-                    IconButton(
-                        onClick = onToggleFullScreen,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(
-                                if (isFullScreen) Color(0xCC00838F) else Color(0x992C2C3E),
-                                RoundedCornerShape(8.dp)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = if (isFullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullScreen) "Thu nhỏ 3:2" else "Toàn màn hình",
-                            tint = if (isFullScreen) Color(0xFF00E5FF) else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+
 
                     IconButton(
                         onClick = onMenuClick,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(48.dp)
                             .background(Color(0x992C2C3E), RoundedCornerShape(8.dp))
                     ) {
                         Icon(
@@ -1178,6 +1099,8 @@ fun GamepadButton(
     ) {
         Text(
             text = text,
+            maxLines = 1,
+            softWrap = false,
             color = Color.White,
             fontWeight = FontWeight.Bold,
             fontSize = fontSize
@@ -1214,8 +1137,8 @@ fun PillButton(
 
     Box(
         modifier = modifier
-            .width(48.dp)
-            .height(28.dp)
+            .width(64.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isPressed) Color(0xFF00E5FF) else Color(0x992C2C3E))
             .then(pointerMod),
@@ -1223,6 +1146,8 @@ fun PillButton(
     ) {
         Text(
             text = text,
+            maxLines = 1,
+            softWrap = false,
             color = if (isPressed) Color.Black else Color(0xFFD0D0E0),
             fontSize = 9.sp,
             fontWeight = FontWeight.ExtraBold,

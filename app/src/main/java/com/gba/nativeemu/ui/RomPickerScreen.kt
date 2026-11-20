@@ -210,7 +210,7 @@ fun RomPickerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    "$sizeMb • $dateStr",
+                                    "${rom.system} • $sizeMb • $dateStr",
                                     color = Color(0xFF888899),
                                     fontSize = 11.5.sp
                                 )

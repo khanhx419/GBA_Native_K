@@ -55,7 +55,7 @@ data class EmulatorSettings(
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
     val gamepadOpacity: Float = 0.85f,
-    val orientationMode: Int = ORIENTATION_AUTO,
+    val orientationMode: Int = ORIENTATION_LANDSCAPE,
     val bootRomPath: String = "",
     val motionSensors: Boolean = false,
     val solarLevel: Int = 0,
@@ -109,12 +109,12 @@ class SettingsManager(context: Context) {
 
     fun loadSettings(): EmulatorSettings {
         return EmulatorSettings(
-            aspectMode = prefs.getInt(KEY_ASPECT, GbaBridge.ASPECT_FIT),
+            aspectMode = prefs.getInt(KEY_ASPECT, GbaBridge.ASPECT_FIT).takeUnless { it == GbaBridge.ASPECT_STRETCH || it == GbaBridge.ASPECT_FULL } ?: GbaBridge.ASPECT_FIT,
             fastForwardSpeed = prefs.getFloat(KEY_FF_SPEED, 2.0f),
             volume = prefs.getFloat(KEY_VOLUME, 1.0f),
             isMuted = prefs.getBoolean(KEY_MUTED, false),
             gamepadOpacity = prefs.getFloat(KEY_OPACITY, 0.85f),
-            orientationMode = prefs.getInt(KEY_ORIENTATION, EmulatorSettings.ORIENTATION_AUTO),
+            orientationMode = EmulatorSettings.ORIENTATION_LANDSCAPE,
             bootRomPath = prefs.getString("boot_rom", "") ?: "",
             motionSensors = prefs.getBoolean("motion_sensors", false),
             solarLevel = prefs.getInt("solar_level", 0),
