@@ -48,6 +48,23 @@ fun SaveStateDialog(
     var isErrorMessage by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableStateOf(0) }
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss dd/MM/yyyy", Locale.getDefault()) }
+    // Overwriting or deleting a slot cannot be undone, so both ask first.
+    var pendingOverwrite by remember { mutableStateOf<Int?>(null) }
+    var pendingDelete by remember { mutableStateOf<Int?>(null) }
+    fun doSave(slot: Int) {
+        messageSlot = slot
+        val ok = onSaveState(slot)
+        refreshTrigger++
+        message = if (ok) "💾 Đã lưu vào Vị trí $slot" else "❌ Lưu Vị trí $slot thất bại"
+        isErrorMessage = !ok
+    }
+    fun doDelete(slot: Int) {
+        messageSlot = slot
+        val ok = onDeleteState(slot)
+        refreshTrigger++
+        message = if (ok) "🗑️ Đã xóa Vị trí $slot" else "❌ Xóa Vị trí $slot thất bại"
+        isErrorMessage = !ok
+    }
 
     // Auto-refresh slots when returning to the app from external SAF file pickers
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,18 +162,7 @@ fun SaveStateDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
-                                    onClick = {
-                                        messageSlot = slot
-                                        val ok = onSaveState(slot)
-                                        refreshTrigger++
-                                        if (ok) {
-                                            message = "💾 Đã lưu vào Vị trí $slot"
-                                            isErrorMessage = false
-                                        } else {
-                                            message = "❌ Lưu Vị trí $slot thất bại"
-                                            isErrorMessage = true
-                                        }
-                                    },
+                                    onClick = { if (exists) pendingOverwrite = slot else doSave(slot) },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF388E3C)),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     shape = RoundedCornerShape(8.dp)
@@ -186,18 +192,7 @@ fun SaveStateDialog(
 
                                 if (exists) {
                                     IconButton(
-                                        onClick = {
-                                            messageSlot = slot
-                                            val ok = onDeleteState(slot)
-                                            refreshTrigger++
-                                            if (ok) {
-                                                message = "🗑️ Đã xóa Vị trí $slot"
-                                                isErrorMessage = false
-                                            } else {
-                                                message = "❌ Xóa Vị trí $slot thất bại"
-                                                isErrorMessage = true
-                                            }
-                                        },
+                                        onClick = { pendingDelete = slot },
                                         modifier = Modifier.size(32.dp),
                                         colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFEF5350))
                                     ) {
@@ -295,4 +290,23 @@ fun SaveStateDialog(
             }
         }
     )
+
+    pendingOverwrite?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { pendingOverwrite = null },
+            title = { Text("Ghi đè Vị trí $slot?") },
+            text = { Text("State cũ trong vị trí này sẽ bị thay thế.") },
+            confirmButton = { TextButton(onClick = { pendingOverwrite = null; doSave(slot) }) { Text("Ghi đè") } },
+            dismissButton = { TextButton(onClick = { pendingOverwrite = null }) { Text("Huỷ") } }
+        )
+    }
+    pendingDelete?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Xoá Vị trí $slot?") },
+            text = { Text("Không thể hoàn tác thao tác này.") },
+            confirmButton = { TextButton(onClick = { pendingDelete = null; doDelete(slot) }) { Text("Xoá", color = Color(0xFFFF5252)) } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Huỷ") } }
+        )
+    }
 }

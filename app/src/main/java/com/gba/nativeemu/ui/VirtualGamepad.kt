@@ -57,47 +57,51 @@ fun VirtualGamepad(
     onMenuClick: () -> Unit,
     onKeyMaskChanged: (Int) -> Unit
 ) {
-    var dpadMask by remember { mutableStateOf(0) }
-    var actionMask by remember { mutableStateOf(0) }
+    // Masks are published synchronously from the touch handlers. Routing them through
+    // composition state + LaunchedEffect lost quick taps (press and release before
+    // the next recomposition) and added a frame or more of input latency.
+    val masks = remember { IntArray(3) } // 0 = movement, 1 = buttons, 2 = turbo
+    val latestOnKeyMaskChanged by rememberUpdatedState(onKeyMaskChanged)
+    val editing by rememberUpdatedState(isEditingLayout)
+    fun publish() {
+        latestOnKeyMaskChanged(if (editing) 0 else masks[0] or masks[1] or masks[2])
+    }
+    fun setDpad(mask: Int) { masks[0] = mask; publish() }
+    fun setAction(bit: Int, pressed: Boolean) {
+        masks[1] = if (pressed) masks[1] or bit else masks[1] and bit.inv(); publish()
+    }
+    fun setTurbo(bit: Int, pressed: Boolean) {
+        masks[2] = if (pressed) masks[2] or bit else masks[2] and bit.inv(); publish()
+    }
 
     // Turbo button states
     var isTurboAPressed by remember { mutableStateOf(false) }
     var isTurboBPressed by remember { mutableStateOf(false) }
-    var turboMask by remember { mutableStateOf(0) }
 
     LaunchedEffect(isTurboAPressed, isEditingLayout) {
-        if (isTurboAPressed && !isEditingLayout) {
-            while (isTurboAPressed) {
-                turboMask = turboMask or GbaBridge.KEY_A
+        try {
+            while (isTurboAPressed && !isEditingLayout) {
+                setTurbo(GbaBridge.KEY_A, true)
                 kotlinx.coroutines.delay(40)
-                turboMask = turboMask and GbaBridge.KEY_A.inv()
+                setTurbo(GbaBridge.KEY_A, false)
                 kotlinx.coroutines.delay(40)
             }
-        } else {
-            turboMask = turboMask and GbaBridge.KEY_A.inv()
-        }
+        } finally { setTurbo(GbaBridge.KEY_A, false) }
     }
 
     LaunchedEffect(isTurboBPressed, isEditingLayout) {
-        if (isTurboBPressed && !isEditingLayout) {
-            while (isTurboBPressed) {
-                turboMask = turboMask or GbaBridge.KEY_B
+        try {
+            while (isTurboBPressed && !isEditingLayout) {
+                setTurbo(GbaBridge.KEY_B, true)
                 kotlinx.coroutines.delay(40)
-                turboMask = turboMask and GbaBridge.KEY_B.inv()
+                setTurbo(GbaBridge.KEY_B, false)
                 kotlinx.coroutines.delay(40)
             }
-        } else {
-            turboMask = turboMask and GbaBridge.KEY_B.inv()
-        }
+        } finally { setTurbo(GbaBridge.KEY_B, false) }
     }
 
-    LaunchedEffect(dpadMask, actionMask, turboMask, isEditingLayout) {
-        if (!isEditingLayout) {
-            onKeyMaskChanged(dpadMask or actionMask or turboMask)
-        } else {
-            onKeyMaskChanged(0)
-        }
-    }
+    LaunchedEffect(isEditingLayout) { publish() }
+    DisposableEffect(Unit) { onDispose { masks.fill(0); latestOnKeyMaskChanged(0) } }
 
     Box(
         modifier = modifier
@@ -141,7 +145,7 @@ fun VirtualGamepad(
                             text = "SELECT",
                             isEditing = isEditingLayout,
                             onPressState = { pressed ->
-                                actionMask = if (pressed) actionMask or GbaBridge.KEY_SELECT else actionMask and GbaBridge.KEY_SELECT.inv()
+                                setAction(GbaBridge.KEY_SELECT, pressed)
                             }
                         )
 
@@ -149,7 +153,7 @@ fun VirtualGamepad(
                             text = "START",
                             isEditing = isEditingLayout,
                             onPressState = { pressed ->
-                                actionMask = if (pressed) actionMask or GbaBridge.KEY_START else actionMask and GbaBridge.KEY_START.inv()
+                                setAction(GbaBridge.KEY_START, pressed)
                             }
                         )
                     }
@@ -203,7 +207,7 @@ fun VirtualGamepad(
                         fontSize = 15.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_L else actionMask and GbaBridge.KEY_L.inv()
+                            setAction(GbaBridge.KEY_L, pressed)
                         }
                     )
 
@@ -227,7 +231,7 @@ fun VirtualGamepad(
                         fontSize = 15.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_R else actionMask and GbaBridge.KEY_R.inv()
+                            setAction(GbaBridge.KEY_R, pressed)
                         }
                     )
                 }
@@ -249,7 +253,7 @@ fun VirtualGamepad(
                         ),
                     movementMode = movementMode,
                     isEditing = isEditingLayout,
-                    onDirectionChanged = { mask -> dpadMask = mask }
+                    onDirectionChanged = { mask -> setDpad(mask) }
                 )
 
                 // 4. Action Buttons (Individually Draggable: B, A, TB, TA - With Wide Ergonomic Spacing)
@@ -279,7 +283,7 @@ fun VirtualGamepad(
                         fontSize = 21.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_B else actionMask and GbaBridge.KEY_B.inv()
+                            setAction(GbaBridge.KEY_B, pressed)
                         }
                     )
 
@@ -304,7 +308,7 @@ fun VirtualGamepad(
                         fontSize = 21.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_A else actionMask and GbaBridge.KEY_A.inv()
+                            setAction(GbaBridge.KEY_A, pressed)
                         }
                     )
 
@@ -390,7 +394,7 @@ fun VirtualGamepad(
                         text = "SELECT",
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_SELECT else actionMask and GbaBridge.KEY_SELECT.inv()
+                            setAction(GbaBridge.KEY_SELECT, pressed)
                         }
                     )
 
@@ -398,7 +402,7 @@ fun VirtualGamepad(
                         text = "START",
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_START else actionMask and GbaBridge.KEY_START.inv()
+                            setAction(GbaBridge.KEY_START, pressed)
                         }
                     )
                 }
@@ -449,7 +453,7 @@ fun VirtualGamepad(
                     fontSize = 16.sp,
                     isEditing = isEditingLayout,
                     onPressState = { pressed ->
-                        actionMask = if (pressed) actionMask or GbaBridge.KEY_L else actionMask and GbaBridge.KEY_L.inv()
+                        setAction(GbaBridge.KEY_L, pressed)
                     }
                 )
 
@@ -475,7 +479,7 @@ fun VirtualGamepad(
                     fontSize = 16.sp,
                     isEditing = isEditingLayout,
                     onPressState = { pressed ->
-                        actionMask = if (pressed) actionMask or GbaBridge.KEY_R else actionMask and GbaBridge.KEY_R.inv()
+                        setAction(GbaBridge.KEY_R, pressed)
                     }
                 )
 
@@ -496,7 +500,7 @@ fun VirtualGamepad(
                         ),
                     movementMode = movementMode,
                     isEditing = isEditingLayout,
-                    onDirectionChanged = { mask -> dpadMask = mask }
+                    onDirectionChanged = { mask -> setDpad(mask) }
                 )
 
                 // 5. Action Buttons (Bottom-Right in Landscape - Individually Draggable: B, A, TB, TA)
@@ -526,7 +530,7 @@ fun VirtualGamepad(
                         fontSize = 22.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_B else actionMask and GbaBridge.KEY_B.inv()
+                            setAction(GbaBridge.KEY_B, pressed)
                         }
                     )
 
@@ -551,7 +555,7 @@ fun VirtualGamepad(
                         fontSize = 22.sp,
                         isEditing = isEditingLayout,
                         onPressState = { pressed ->
-                            actionMask = if (pressed) actionMask or GbaBridge.KEY_A else actionMask and GbaBridge.KEY_A.inv()
+                            setAction(GbaBridge.KEY_A, pressed)
                         }
                     )
 

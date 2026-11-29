@@ -125,8 +125,11 @@ void AudioEngine::setVolume(float volume) {
 
 void AudioEngine::writeSamples(const int16_t* samples, size_t numFrames) {
     if (!mIsRunning.load() || numFrames == 0) return;
-
-    mRing.write(samples, numFrames);
+    // Emulation and the audio device run on different clocks. Without a cap the
+    // queue slowly fills to its capacity and stays there (~170 ms of lag).
+    const size_t queued = mRing.size();
+    if (queued >= MAX_QUEUED_FRAMES) return;
+    mRing.write(samples, std::min(numFrames, MAX_QUEUED_FRAMES - queued));
 }
 
 aaudio_data_callback_result_t AudioEngine::onAudioReady(

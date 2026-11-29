@@ -239,7 +239,8 @@ fun MemoryScannerDialog(
 
                     Button(
                         onClick = {
-                            val v = searchValueInput.trim().toLongOrNull()
+                            val v = if (selectedCompType == GbaBridge.SCAN_COMPARE_CHANGED && searchValueInput.isBlank()) 0L
+                                else searchValueInput.trim().toLongOrNull()
                             if (v == null || v !in 0..0xFFFFFFFFL ||
                                 (selectedValType == 1 && v > 255) || (selectedValType == 2 && v > 65535)) {
                                 statusMessage = "Giá trị không hợp lệ với kiểu dữ liệu đã chọn."
@@ -363,9 +364,15 @@ fun MemoryScannerDialog(
                                                 val code = memoryScanner.generateCheatCode(item.address, item.value, selectedValType)
                                                 if (code != null) {
                                                     val itemName = GbaItemDatabase.getItemName(item.value) ?: item.formattedAddr
-                                                    val cheatName = "Cheat $itemName (${item.value})"
-                                                    cheatRepository.addCheat(gameTitle, cheatName, code, type = 1, enabled = false)
-                                                    statusMessage = "⚡ Đã lưu cheat ở trạng thái TẮT: $cheatName"
+                                                    val cheatName = "Cheat $itemName (${item.value.toLong() and 0xFFFFFFFFL})"
+                                                    statusMessage = runCatching {
+                                                        cheatRepository.addCheat(gameTitle, cheatName, code, type = 1, enabled = false)
+                                                    }.fold(
+                                                        { "⚡ Đã lưu cheat ở trạng thái TẮT: $cheatName" },
+                                                        { "Không tạo được cheat: ${it.message}" }
+                                                    )
+                                                } else {
+                                                    statusMessage = "Địa chỉ này không tạo được cheat EWRAM."
                                                 }
                                             },
                                             modifier = Modifier.size(30.dp)
@@ -437,13 +444,15 @@ fun MemoryScannerDialog(
                         val input = editNewValueInput.trim().toLongOrNull()
                         val nv = input?.takeIf { it in 0..0xFFFFFFFFL }?.toInt()
                         if (nv != null) {
-                            val ok = memoryScanner.editValue(target.address, nv, selectedValType)
+                            val ok = runCatching { memoryScanner.editValue(target.address, nv, selectedValType) }.getOrDefault(false)
                             if (ok) {
                                 results = memoryScanner.results
                                 statusMessage = "Đã sửa ô nhớ ${target.formattedAddr} thành $input"
                             } else {
                                 statusMessage = "Không ghi được: kiểm tra giá trị, địa chỉ và bản khôi phục."
                             }
+                        } else {
+                            statusMessage = "Giá trị mới không hợp lệ."
                         }
                         editingItem = null
                     }

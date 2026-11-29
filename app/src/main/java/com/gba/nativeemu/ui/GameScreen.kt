@@ -173,7 +173,7 @@ fun GameScreen(
     }
 
     // Lifecycle Observer: Stop OpenGL rendering when paused or backgrounded (Saves 100% battery)
-    DisposableEffect(lifecycleOwner, glView) {
+    DisposableEffect(lifecycleOwner, glView, runner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {

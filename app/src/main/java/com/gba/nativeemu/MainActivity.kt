@@ -54,6 +54,12 @@ import com.gba.nativeemu.ui.theme.GbaNativeTheme
 import java.io.File
 
 class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
+    companion object {
+        // The native core lives for the whole process; keep the identity of the
+        // running game with it so a recreated Activity does not lose track of it.
+        @Volatile private var sessionGameId: String? = null
+        @Volatile private var sessionTitle: String? = null
+    }
     private var incomingUri by mutableStateOf<Uri?>(null)
     @Volatile private var loadingCore = false
     private var pendingBinding by mutableStateOf<Int?>(null)
@@ -64,7 +70,10 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     private lateinit var saveRepository: SaveRepository
     private lateinit var cheatRepository: CheatRepository
     private lateinit var settingsManager: SettingsManager
-    @Volatile private var currentGameTitle: String? = null
+    private var currentGameTitle: String?
+        get() = sessionGameId
+        set(value) { sessionGameId = value; if (value == null) sessionTitle = null }
+    @Volatile private var gameActive = false
     private var buttonMask = 0
     private var axisMask = 0
     private val physicalKeyMask = java.util.concurrent.atomic.AtomicInteger(0)
@@ -91,6 +100,10 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
             saveRepository = SaveRepository(this)
             cheatRepository = CheatRepository(this)
             settingsManager = SettingsManager(this)
+            if (GbaBridge.isLibraryLoaded && currentGameTitle != null) {
+                if (GbaBridge.nativeIsRomLoaded()) settingsManager.selectGame(currentGameTitle)
+                else currentGameTitle = null
+            }
 
             // Initialize Native Core & Audio safely
             if (GbaBridge.isLibraryLoaded) {
@@ -140,8 +153,8 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                         return@Surface
                     }
 
-                    var isRomLoaded by remember { mutableStateOf(GbaBridge.nativeIsRomLoaded()) }
-                    var currentTitle by remember { mutableStateOf(currentGameTitle ?: "GBA Game") }
+                    var isRomLoaded by remember { mutableStateOf(GbaBridge.nativeIsRomLoaded() && currentGameTitle != null) }
+                    var currentTitle by remember { mutableStateOf(sessionTitle ?: "GBA Game") }
                     val recentRoms = remember { mutableStateListOf<RomInfo>().apply { addAll(romManager.getRecentRoms()) } }
                     var settings by remember { mutableStateOf(settingsManager.loadSettings()) }
                     val scope = rememberCoroutineScope()
@@ -156,7 +169,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                         loadingMessage = "Đang khởi tạo game…"
                         try {
                             if (loadGame(info)) {
-                                currentTitle = info.title; isRomLoaded = true
+                                currentTitle = info.title; sessionTitle = info.title; isRomLoaded = true
                                 settings = settingsManager.loadSettings()
                                 recentRoms.clear(); recentRoms.addAll(romManager.getRecentRoms())
                             } else {
@@ -244,6 +257,12 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                 temporary.path
                             } }
                             result.onSuccess { path ->
+                                val previous = settings.bootRomPath
+                                if (previous.isNotBlank() && previous != path) {
+                                    // Only remove copies this app created for the old boot ROM.
+                                    val old = File(previous)
+                                    if (old.parentFile == File(filesDir, "bios")) old.delete()
+                                }
                                 settings = settings.copy(bootRomPath = path)
                                 settingsManager.saveSettings(settings)
                             }
@@ -375,6 +394,7 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
                             title = { Text("Không đọc được ROM") }, text = { Text(message) },
                             confirmButton = { TextButton(onClick = { romError = null }) { Text("Đóng") } })
                     }
+                    SideEffect { gameActive = isRomLoaded && !loading }
                     if (loading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -523,9 +543,25 @@ class MainActivity : ComponentActivity(), InputManager.InputDeviceListener {
     override fun onDestroy() {
         super.onDestroy()
         (getSystemService(INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(this)
-        if (GbaBridge.isLibraryLoaded && !loadingCore) {
+        // A configuration change recreates the Activity; the running game must survive it.
+        if (GbaBridge.isLibraryLoaded && !loadingCore && !isChangingConfigurations) {
+            runCatching { EmulationRunner.stopCurrent() }
             GbaBridge.nativeDestroy()
+            currentGameTitle = null
         }
+    }
+
+    // While a game is on screen, mapped controller keys go to the game before
+    // Compose can use them for focus navigation (dialogs have their own window).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (gameActive && !showControllerBindings && pendingBinding == null &&
+            event.keyCode != KeyEvent.KEYCODE_BACK && mapKeycodeToGba(event.keyCode) != 0) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> return onKeyDown(event.keyCode, event)
+                KeyEvent.ACTION_UP -> return onKeyUp(event.keyCode, event)
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // Physical Bluetooth / USB Gamepad Controller Support

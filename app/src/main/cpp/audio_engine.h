@@ -18,6 +18,7 @@ public:
     void resume();
     void reset();
     void disconnected() { mDisconnected.store(true); }
+    bool isRunning() const { return mIsRunning.load(); }
     void service();
 
     void writeSamples(const int16_t* samples, size_t numFrames);
@@ -31,6 +32,7 @@ public:
 
 private:
     static constexpr size_t RING_BUFFER_CAPACITY_FRAMES = 8192;
+    static constexpr size_t MAX_QUEUED_FRAMES = 4800; // 100 ms at 48 kHz
     AudioRing<RING_BUFFER_CAPACITY_FRAMES> mRing;
     std::atomic<bool> mResetRequested{false};
 

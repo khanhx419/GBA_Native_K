@@ -1,6 +1,7 @@
 #include "video_renderer.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <android/log.h>
 
 #define LOG_TAG "GbaVideoRenderer"
@@ -100,9 +101,9 @@ void VideoRenderer::init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (mFilter == FILTER_BILINEAR) ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (mFilter == FILTER_BILINEAR) ? GL_LINEAR : GL_NEAREST);
 
-    // Initialize 240x160 blank texture with black
-    uint32_t blank[256 * 224] = {0};
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mSourceWidth, mSourceHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
+    // Initialize a black texture of the current source size (kept off the GL thread's stack).
+    std::vector<uint32_t> blank(size_t(mSourceWidth) * mSourceHeight, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mSourceWidth, mSourceHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank.data());
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     LOGI("OpenGL ES VideoRenderer initialized successfully");

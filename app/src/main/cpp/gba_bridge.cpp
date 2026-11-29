@@ -286,7 +286,10 @@ static bool loadRomVf(VFile* vf) {
     if (sWidth > VIDEO_STRIDE || sHeight > VIDEO_HEIGHT) { cleanUpCore(); return false; }
     sFastForward = false; sSpeed = 1.0f; sLastPresentation = 0;
     publishVideo();
-    sAudioEngine.reset(); sAudioEngine.start(48000);
+    sAudioEngine.reset();
+    // A busy or missing route must not leave the game silent for the whole session:
+    // let the worker's service() retry opening the stream.
+    if (!sAudioEngine.start(48000)) sAudioEngine.disconnected();
     return true;
 }
 JNIEXPORT jboolean JNICALL
@@ -301,6 +304,7 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeLoadRom(JNIEnv* env, jobject, jbyteA
 JNIEXPORT jboolean JNICALL
 Java_com_gba_nativeemu_core_GbaBridge_nativeLoadRomFile(JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(sCoreMutex);
+    if (!path) return JNI_FALSE;
     const char* chars = env->GetStringUTFChars(path, nullptr);
     if (!chars) return JNI_FALSE;
     auto* vf = VFileOpen(chars, O_RDONLY);
@@ -452,9 +456,10 @@ JNIEXPORT jboolean JNICALL
 Java_com_gba_nativeemu_core_GbaBridge_nativeSaveState(
     JNIEnv* env, jobject /*thiz*/, jint slot, jstring path) {
     std::lock_guard<std::mutex> lock(sCoreMutex);
-    if (!sCore) return JNI_FALSE;
+    if (!sCore || !path) return JNI_FALSE;
 
     const char* pathStr = env->GetStringUTFChars(path, nullptr);
+    if (!pathStr) return JNI_FALSE;
     const std::string destination(pathStr);
     const std::string temporary = destination + ".tmp";
     env->ReleaseStringUTFChars(path, pathStr);
@@ -537,8 +542,10 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeLoadState(
     std::lock_guard<std::mutex> lock(sCoreMutex);
     sStateError.clear();
     if (!sCore) { sStateError = "Chưa mở ROM."; return JNI_FALSE; }
+    if (!path) { sStateError = "Không mở được tệp state."; return JNI_FALSE; }
 
     const char* pathStr = env->GetStringUTFChars(path, nullptr);
+    if (!pathStr) { sStateError = "Không mở được tệp state."; return JNI_FALSE; }
     struct VFile* vf = VFileOpen(pathStr, O_RDONLY);
 
     if (!vf) {
@@ -600,12 +607,14 @@ Java_com_gba_nativeemu_core_GbaBridge_nativeSaveBattery(
     std::lock_guard<std::mutex> lock(sCoreMutex);
     if (!sCore) return JNI_FALSE;
 
+    if (!path) return JNI_FALSE;
     flushCartridgeClock();
     void* sram = nullptr;
     size_t size = sCore->savedataClone(sCore, &sram);
-    if (!sram || size == 0) return JNI_FALSE;
+    if (!sram || size == 0) { free(sram); return JNI_FALSE; }
 
     const char* pathStr = env->GetStringUTFChars(path, nullptr);
+    if (!pathStr) { free(sram); return JNI_FALSE; }
     const std::string destination(pathStr);
     const std::string temporary = destination + ".tmp";
     env->ReleaseStringUTFChars(path, pathStr);
@@ -629,9 +638,10 @@ JNIEXPORT jboolean JNICALL
 Java_com_gba_nativeemu_core_GbaBridge_nativeLoadBattery(
     JNIEnv* env, jobject /*thiz*/, jstring path) {
     std::lock_guard<std::mutex> lock(sCoreMutex);
-    if (!sCore) return JNI_FALSE;
+    if (!sCore || !path) return JNI_FALSE;
 
     const char* pathStr = env->GetStringUTFChars(path, nullptr);
+    if (!pathStr) return JNI_FALSE;
     VFile* input = VFileOpen(pathStr, O_RDONLY);
     bool success = false;
     if (input) {

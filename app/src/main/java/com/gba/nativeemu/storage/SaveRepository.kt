@@ -415,6 +415,10 @@ class SaveRepository(private val context: Context) {
                     check(loadBattery(gameName)) { "Core không khôi phục được battery save." }
                     clearSession(gameName)
                     batteryRestored = true
+                } else {
+                    // Clock-only backups must reach the running cartridge too, not just the disk.
+                    pendingFiles[File(savesDir, "${sanitizeFileName(gameName)}.rtc")]
+                        ?.takeIf { it.size == 24 }?.let { GbaBridge.nativeRestoreClock(it) }
                 }
             } catch (e: Exception) {
                 originals.forEach { (file, bytes) -> if (bytes == null) file.delete() else atomicWrite(file, bytes) }
@@ -442,7 +446,7 @@ class SaveRepository(private val context: Context) {
         val source = getBatterySaveFile(gameName)
         if (!saveBattery(gameName) || !source.exists()) return false
         return try {
-            context.contentResolver.openOutputStream(destUri)?.use { out ->
+            context.contentResolver.openOutputStream(destUri, "wt")?.use { out ->
                 FileInputStream(source).use { input ->
                     input.copyTo(out)
                 }

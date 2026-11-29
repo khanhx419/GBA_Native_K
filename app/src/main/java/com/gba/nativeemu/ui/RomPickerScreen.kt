@@ -35,8 +35,9 @@ fun RomPickerScreen(
     onOpenRomPicker: () -> Unit,
     onSelectRecentRom: (RomInfo) -> Unit
 ) {
-    val repository = SaveRepository(LocalContext.current)
-    val dateFormat = SimpleDateFormat("HH:mm - dd/MM/yyyy", Locale.getDefault())
+    val context = LocalContext.current
+    val repository = remember(context) { SaveRepository(context) }
+    val dateFormat = remember { SimpleDateFormat("HH:mm - dd/MM/yyyy", Locale.getDefault()) }
 
     Column(
         modifier = Modifier

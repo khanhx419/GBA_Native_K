@@ -34,6 +34,10 @@ public:
         readHead.store(r + frames, std::memory_order_release);
         return frames;
     }
+    // Frames currently queued (approximate when called concurrently).
+    size_t size() const {
+        return writeHead.load(std::memory_order_acquire) - readHead.load(std::memory_order_acquire);
+    }
     // Only the consumer may flush while callbacks are active.
     void discard() {
         readHead.store(writeHead.load(std::memory_order_acquire), std::memory_order_release);

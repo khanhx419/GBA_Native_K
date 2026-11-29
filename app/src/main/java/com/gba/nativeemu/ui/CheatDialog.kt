@@ -34,6 +34,7 @@ fun CheatDialog(
     var cheatNameInput by remember { mutableStateOf("") }
     var cheatCodeInput by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
 
     var selectedType by remember { mutableStateOf(0) }
 
@@ -84,7 +85,7 @@ fun CheatDialog(
                 if (statusMessage != null) {
                     Text(
                         text = statusMessage!!,
-                        color = Color(0xFF00E676),
+                        color = if (statusIsError) Color(0xFFFF5252) else Color(0xFF00E676),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -159,8 +160,8 @@ fun CheatDialog(
                                         checked = cheat.enabled,
                                         onCheckedChange = { newState ->
                                             runCatching { cheatRepository.toggleCheat(gameTitle, cheat.id, newState) }
-                                                .onSuccess { statusMessage = if (newState) "Đã bật: ${cheat.name}" else "Đã tắt: ${cheat.name}" }
-                                                .onFailure { statusMessage = it.message }
+                                                .onSuccess { statusIsError = false; statusMessage = if (newState) "Đã bật: ${cheat.name}" else "Đã tắt: ${cheat.name}" }
+                                                .onFailure { statusIsError = true; statusMessage = it.message ?: "Không đổi được trạng thái cheat." }
                                             cheats = cheatRepository.getCheats(gameTitle)
                                         },
                                         colors = SwitchDefaults.colors(
@@ -172,9 +173,10 @@ fun CheatDialog(
 
                                     IconButton(
                                         onClick = {
-                                            cheatRepository.deleteCheat(gameTitle, cheat.id)
+                                            runCatching { cheatRepository.deleteCheat(gameTitle, cheat.id) }
+                                                .onSuccess { statusIsError = false; statusMessage = "🗑️ Đã xóa mã ${cheat.name}" }
+                                                .onFailure { statusIsError = true; statusMessage = it.message ?: "Không xoá được mã." }
                                             cheats = cheatRepository.getCheats(gameTitle)
-                                            statusMessage = "🗑️ Đã xóa mã ${cheat.name}"
                                         },
                                         modifier = Modifier.size(32.dp),
                                         colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFEF5350))
@@ -248,8 +250,9 @@ fun CheatDialog(
                                     cheats = cheatRepository.getCheats(gameTitle)
                                     cheatNameInput = ""
                                     cheatCodeInput = ""
+                                    statusIsError = false
                                     statusMessage = "Đã thêm và kích hoạt: $name"
-                                }.onFailure { statusMessage = it.message }
+                                }.onFailure { statusIsError = true; statusMessage = it.message ?: "Không thêm được mã." }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),

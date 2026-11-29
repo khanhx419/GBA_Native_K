@@ -22,7 +22,9 @@ int main() {
     assert(small.read(output, 5, 1) == 3 && output[0] == 3 && output[4] == 5);
     assert(small.read(output, 1, 1) == 0);
     small.write(input, 4);
+    assert(small.size() == 4);
     small.discard();
+    assert(small.size() == 0);
     assert(small.read(output, 1, 1) == 0);
 
     AudioRing<128> ring;
